@@ -8,7 +8,13 @@
 # crates from crates.io. Expect a few minutes of full CPU for the build and the test suite.
 # Every stage writes a full log under <target-dir>/logs-<UTC time>/. The final "ACCEPTANCE PASSED"
 # line and the usable binary paths are printed only when every stage passed; any failure exits
-# non-zero with the stage name. Nothing outside <target-dir> is written.
+# non-zero with the stage name.
+#
+# Write scope: everything goes under <target-dir>. The checkout, the build (CARGO_TARGET_DIR is
+# ignored), cargo's download cache (CARGO_HOME=<target-dir>/cargo-home, so ~/.cargo is not
+# touched), temporary files of the tests and MCP checks (TMPDIR=<target-dir>/tmp) and the logs.
+# Python writes no bytecode caches. The Rust toolchain itself (rustup's ~/.rustup, or Homebrew's)
+# is only read. Deleting <target-dir> removes everything this script made.
 set -Eeuo pipefail
 umask 022
 
@@ -22,6 +28,9 @@ trap 'fail "exit $? at line $LINENO"' ERR
 # The engine is always measured on the exact kernel; nothing in the caller's environment may
 # switch it back.
 unset SOLIDA_BOOLEAN SOLIDA_CHAIN_CACHE SOLIDA_COMMIT
+# The build goes into the checkout, whatever the caller's cargo settings say.
+unset CARGO_TARGET_DIR CARGO_BUILD_TARGET_DIR
+export PYTHONDONTWRITEBYTECODE=1
 
 STAGE="preflight"
 command -v cargo >/dev/null 2>&1 || { echo "NO_RUST: cargo not found. Install nothing; report back." >&2; exit 10; }
@@ -38,8 +47,14 @@ sha256() { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -
 if [ -e "$D/solida" ]; then echo "EXISTS: $D/solida already exists; nothing was changed." >&2; exit 11; fi
 mkdir -p "$D"
 LOGS="$D/logs-$(date -u +%Y%m%dT%H%M%SZ)"
-mkdir -p "$LOGS"
-{ echo "manifest commit: $COMMIT"; echo "bundle: $BUNDLE"; echo "bundle sha256: $BUNDLE_SHA"; cargo -V; rustc -V; uname -a; } > "$LOGS/00-preflight.log" 2>&1
+mkdir -p "$LOGS" "$D/cargo-home" "$D/tmp"
+# Keep cargo's downloads and every temporary file inside the target directory. rustup's proxies
+# find their toolchains through RUSTUP_HOME (default ~/.rustup), which is only read; pin it so
+# moving CARGO_HOME does not change which toolchain is used.
+if [ -z "${RUSTUP_HOME:-}" ] && [ -d "$HOME/.rustup" ]; then export RUSTUP_HOME="$HOME/.rustup"; fi
+export CARGO_HOME="$D/cargo-home" TMPDIR="$D/tmp"
+{ echo "manifest commit: $COMMIT"; echo "bundle: $BUNDLE"; echo "bundle sha256: $BUNDLE_SHA"; cargo -V; rustc -V; uname -a
+  echo "CARGO_HOME=$CARGO_HOME TMPDIR=$TMPDIR RUSTUP_HOME=${RUSTUP_HOME:-unset}"; } > "$LOGS/00-preflight.log" 2>&1
 
 STAGE="clone"
 git clone -q -b "$(read_manifest branch)" "$BUNDLE" "$D/solida" > "$LOGS/01-clone.log" 2>&1
@@ -64,19 +79,25 @@ cargo test --locked --release --workspace > "$LOGS/04-tests.log" 2>&1
 grep -E '^test result' "$LOGS/04-tests.log" | awk '{p+=$4; f+=$6} END {print "passed", p, "failed", f}' >> "$LOGS/04-tests.log"
 
 STAGE="mcp-smoke"
-python3 -I audit/mcp_smoke.py target/release/forma-mcp --expect-commit "$COMMIT" > "$LOGS/05-mcp-smoke.log" 2>&1
+python3 -I -B audit/mcp_smoke.py target/release/forma-mcp --expect-commit "$COMMIT" > "$LOGS/05-mcp-smoke.log" 2>&1
+
+# The MCP adversarial checks run here, on this machine's build: path confinement, frames and
+# limits, cancel, time and memory budgets. A CI result is not a substitute.
+STAGE="mcp-adversarial"
+python3 -I -B audit/mcp_adversarial.py target/release/forma-mcp > "$LOGS/06-mcp-adversarial.log" 2>&1
 
 STAGE="truth-table"
-python3 -I audit/export_observations.py target/release/forma kernel "$LOGS/obs-kernel.json" > "$LOGS/06-export.log" 2>&1
-python3 -I -B audit/truth-table-v3/box_gate.py "$LOGS/obs-kernel.json" --report "$LOGS/ev-kernel.json" --html "$LOGS/truth-table-kernel.html" --enforce > "$LOGS/07-gate.log" 2>&1
+python3 -I -B audit/export_observations.py target/release/forma kernel "$LOGS/obs-kernel.json" > "$LOGS/07-export.log" 2>&1
+python3 -I -B audit/truth-table-v3/box_gate.py "$LOGS/obs-kernel.json" --report "$LOGS/ev-kernel.json" --html "$LOGS/truth-table-kernel.html" --enforce > "$LOGS/08-gate.log" 2>&1
 
 STAGE="hashes"
-{ sha256 target/release/forma | sed 's/$/  forma/'; sha256 target/release/forma-mcp | sed 's/$/  forma-mcp/'; } > "$LOGS/08-SHA256SUMS"
+{ sha256 target/release/forma | sed 's/$/  forma/'; sha256 target/release/forma-mcp | sed 's/$/  forma-mcp/'; } > "$LOGS/09-SHA256SUMS"
 
 trap - ERR
 echo "ACCEPTANCE PASSED: commit $COMMIT, kernel exact"
 echo "  tests:   $(tail -1 "$LOGS/04-tests.log")"
+echo "  MCP adversarial: $(grep -E 'checks passed' "$LOGS/06-mcp-adversarial.log" | tail -1)"
 echo "  binary:  $D/solida/target/release/forma"
 echo "  MCP:     $D/solida/target/release/forma-mcp"
-echo "  sha256:  $LOGS/08-SHA256SUMS"
+echo "  sha256:  $LOGS/09-SHA256SUMS"
 echo "  logs:    $LOGS"

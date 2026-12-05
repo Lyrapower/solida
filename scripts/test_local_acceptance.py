@@ -20,6 +20,7 @@ FAKE_CARGO = textwrap.dedent(r'''
       -V) echo "cargo 0.0.0-fake"; exit 0 ;;
       build)
         [ "${FAULT:-}" = build ] && { echo "error: injected build failure" >&2; exit 101; }
+        printf 'CARGO_HOME=%s\nTMPDIR=%s\nCARGO_TARGET_DIR=%s\n' "${CARGO_HOME:-}" "${TMPDIR:-}" "${CARGO_TARGET_DIR:-}" > ../env-seen
         mkdir -p target/release
         C=$(git rev-parse HEAD)
         sed "s/@COMMIT@/$C/" "$FAKES/fake_forma.py" > target/release/forma
@@ -48,6 +49,15 @@ FAKE_FORMA = textwrap.dedent(r'''
     if fault == "gate" and op == "add":
         v *= 1.01
     print(json.dumps({"ok": True, "parts": {"a": {"volume": v}}, "text": "OK"}))
+''').lstrip()
+
+FAKE_ADVERSARIAL = textwrap.dedent(r'''
+    #!/usr/bin/env python3
+    # Stand-in for audit/mcp_adversarial.py (the real suite needs a real server).
+    import os, sys
+    if os.environ.get("FAULT") == "adversarial":
+        print("FAIL cancel: no response for the cancelled request"); print("55/56 checks passed"); sys.exit(1)
+    print("56/56 checks passed")
 ''').lstrip()
 
 FAKE_MCP = textwrap.dedent(r'''
@@ -86,6 +96,8 @@ class LocalAcceptanceFaults(unittest.TestCase):
         os.makedirs(os.path.join(src, "audit", "truth-table-v3"))
         for rel in ["audit/mcp_smoke.py", "audit/export_observations.py", "audit/truth-table-v3/box_gate.py"]:
             shutil.copy(os.path.join(ROOT, rel), os.path.join(src, rel))
+        with open(os.path.join(src, "audit", "mcp_adversarial.py"), "w") as f:
+            f.write(FAKE_ADVERSARIAL)
         git = lambda *a: subprocess.run(["git", "-C", src, *a], check=True, capture_output=True, text=True).stdout.strip()
         git("init", "-q", "-b", "astra-candidate")
         git("-c", "user.name=t", "-c", "user.email=t@t", "add", ".")
@@ -139,7 +151,8 @@ class LocalAcceptanceFaults(unittest.TestCase):
         logs = [p for p in os.listdir(self.target) if p.startswith("logs-")]
         self.assertEqual(len(logs), 1)
         names = set(os.listdir(os.path.join(self.target, logs[0])))
-        for n in ["00-preflight.log", "02-build.log", "04-tests.log", "05-mcp-smoke.log", "07-gate.log", "08-SHA256SUMS"]:
+        for n in ["00-preflight.log", "02-build.log", "04-tests.log", "05-mcp-smoke.log", "06-mcp-adversarial.log",
+                  "08-gate.log", "09-SHA256SUMS"]:
             self.assertIn(n, names)
 
     def test_build_failure(self):
@@ -150,6 +163,26 @@ class LocalAcceptanceFaults(unittest.TestCase):
 
     def test_mcp_smoke_failure(self):
         self.assert_fails(self.run_script("smoke"), "mcp-smoke")
+
+    def test_mcp_adversarial_failure(self):
+        self.assert_fails(self.run_script("adversarial"), "mcp-adversarial")
+
+    def test_caller_target_dir_is_ignored(self):
+        elsewhere = os.path.join(self._tmp.name, "elsewhere")
+        r = self.run_script(extra_env={"CARGO_TARGET_DIR": elsewhere})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(os.path.join(self.target, "env-seen")) as f:
+            self.assertIn("CARGO_TARGET_DIR=\n", f.read(), "cargo still saw the caller's CARGO_TARGET_DIR")
+        self.assertFalse(os.path.exists(elsewhere), "the build went to the caller's CARGO_TARGET_DIR")
+        self.assertTrue(os.path.exists(os.path.join(self.target, "solida", "target", "release", "forma")))
+
+    def test_cargo_home_and_tmp_stay_inside_the_target(self):
+        r = self.run_script()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        with open(os.path.join(self.target, "env-seen")) as f:
+            seen = dict(line.strip().split("=", 1) for line in f if "=" in line)
+        for k in ("CARGO_HOME", "TMPDIR"):
+            self.assertTrue(seen[k].startswith(self.target), f"{k}={seen[k]} is outside the target")
 
     def test_gate_failure(self):
         self.assert_fails(self.run_script("gate"), "truth-table")
