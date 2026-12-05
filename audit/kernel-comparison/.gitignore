@@ -1,0 +1,4 @@
+meshbool/
+target/
+cases.json
+out_*.jsonl
