@@ -8,7 +8,7 @@ result), and a non-strict eval whose empty result is reported as empty. Exit 0 o
 """
 import json, os, subprocess, sys, tempfile
 
-B = sys.argv[1]
+B = os.path.abspath(sys.argv[1])  # the server runs in a temp dir, so a relative path would not resolve
 work = tempfile.mkdtemp(prefix='solida-mcp-')
 fail3 = "p = box(1.5,2,2) | move(3.75,1.5,3)\n  | add(box(1,2,1.5), at=(2.5,3.5,1.25))\n  | add(box(2,1,2), at=(2.5,1,2))"
 msgs = [
