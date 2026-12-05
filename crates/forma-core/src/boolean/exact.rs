@@ -146,7 +146,7 @@ pub fn take_weld_report() -> WeldReport {
 }
 
 /// Coordinate weld, axis by axis. A coordinate of the tool `b` that lies within the weld distance
-/// of a coordinate of the part `a` (on the same axis) is moved onto the nearest such value. Only
+/// of a coordinate of an anchor (the part, and any tools already welded before it; same axis) is moved onto the nearest such value. Only
 /// tool coordinates move, each by at most the weld distance, and never in a chain: the targets
 /// are A's own values, which do not move.
 ///
@@ -157,17 +157,21 @@ pub fn take_weld_report() -> WeldReport {
 /// Contract: if the weld would merge two different coordinates of the tool (a tool feature
 /// thinner than the weld distance next to a part face), the boolean fails with an error instead
 /// of changing the tool's shape. Every move is counted in [`take_weld_report`].
-fn weld_coordinates(a: &MeshGL64, b: &mut MeshGL64) -> Result<(), String> {
-    let tol = weld_distance(&[a, &*b]);
+fn weld_coordinates(anchors: &[&MeshGL64], b: &mut MeshGL64) -> Result<(), String> {
+    let mut gs: Vec<&MeshGL64> = anchors.to_vec();
+    gs.push(&*b);
+    let tol = weld_distance(&gs);
     if tol <= 0.0 {
         return Ok(());
     }
-    let np_a = (a.num_prop as usize).max(3);
     let np_b = (b.num_prop as usize).max(3);
     let mut report = WeldReport::default();
     let before = b.vert_properties.clone();
     for k in 0..3 {
-        let mut av: Vec<f64> = a.vert_properties.chunks_exact(np_a).map(|p| p[k]).collect();
+        let mut av: Vec<f64> = anchors
+            .iter()
+            .flat_map(|a| a.vert_properties.chunks_exact((a.num_prop as usize).max(3)).map(move |p| p[k]))
+            .collect();
         av.sort_by(f64::total_cmp);
         av.dedup();
         let mut bv: Vec<f64> = b.vert_properties.chunks_exact(np_b).map(|p| p[k]).collect();
@@ -305,43 +309,90 @@ pub(crate) fn boolean_exact(
     b_tag: Option<&str>,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
-    // Material palettes merge exactly as in the legacy kernel.
+    boolean_exact_many(a, &[b], op, b_tag, op_id)
+}
+
+/// `A op (T1 ∪ T2 ∪ ..)` for union and difference (with one tool, `A op T`). Exact set algebra
+/// makes this equal to applying the tools one at a time: A ∪ t1 ∪ t2 = A ∪ (t1 ∪ t2) and
+/// A − t1 − t2 = A − (t1 ∪ t2). Intersection with several tools is a chain and is done by the
+/// caller one tool at a time.
+pub(crate) fn boolean_exact_many(
+    a: &PolyMesh,
+    tools: &[&PolyMesh],
+    op: BoolOp,
+    b_tag: Option<&str>,
+    op_id: u32,
+) -> Result<PolyMesh, String> {
+    if tools.is_empty() || (tools.len() > 1 && op == BoolOp::Intersect) {
+        return Err("exact boolean: one tool for intersect, at least one otherwise".into());
+    }
+    // Material palettes merge exactly as in the legacy kernel, tool by tool.
     let mut merged_mats: Vec<Material> = a.materials.clone();
-    let mut b_mat_remap: Vec<u16> = Vec::new();
-    if !b.materials.is_empty() {
-        if merged_mats.is_empty() && !a.faces.is_empty() {
-            merged_mats.push(Material::default());
-        }
-        for bm in &b.materials {
-            if let Some(pos) = merged_mats.iter().position(|m| m == bm) {
-                b_mat_remap.push(pos as u16);
-            } else {
-                b_mat_remap.push(merged_mats.len() as u16);
-                merged_mats.push(bm.clone());
+    let mut remaps: Vec<Vec<u16>> = Vec::with_capacity(tools.len());
+    for t in tools {
+        let mut remap = Vec::new();
+        if !t.materials.is_empty() {
+            if merged_mats.is_empty() && !a.faces.is_empty() {
+                merged_mats.push(Material::default());
+            }
+            for bm in &t.materials {
+                if let Some(pos) = merged_mats.iter().position(|m| m == bm) {
+                    remap.push(pos as u16);
+                } else {
+                    remap.push(merged_mats.len() as u16);
+                    merged_mats.push(bm.clone());
+                }
             }
         }
+        remaps.push(remap);
     }
     let mut tag_table: Vec<SmallVec<[String; 2]>> = Vec::with_capacity(16);
-    let mut recs: Vec<FaceRec> = Vec::with_capacity(a.faces.len() + b.faces.len());
-    let ids = Manifold::reserve_ids(2);
+    let mut recs: Vec<FaceRec> = Vec::with_capacity(a.faces.len() + tools.iter().map(|t| t.faces.len()).sum::<usize>());
+    let ids = Manifold::reserve_ids(1 + tools.len() as u32);
     let mut ga = to_meshgl(a, None, &[], &mut tag_table, &mut recs, ids);
-    let mut gb = to_meshgl(b, b_tag, &b_mat_remap, &mut tag_table, &mut recs, ids + 1);
-    weld_coordinates(&ga, &mut gb)?;
+    let mut gts: Vec<MeshGL64> = Vec::with_capacity(tools.len());
+    for (i, (t, remap)) in tools.iter().zip(&remaps).enumerate() {
+        let mut g = to_meshgl(t, b_tag, remap, &mut tag_table, &mut recs, ids + 1 + i as u32);
+        // Weld each tool onto everything before it (the part, then earlier tools), exactly as
+        // applying the tools one at a time would.
+        let anchors: Vec<&MeshGL64> = std::iter::once(&ga).chain(gts.iter()).collect();
+        weld_coordinates(&anchors, &mut g)?;
+        gts.push(g);
+    }
     // Work near the origin. The kernel's own precision (its epsilon) scales with the largest
     // coordinate magnitude, not with the part's size, so a 1e-9 feature at x = 1000 would sit at
-    // its precision limit. Shifting both operands by the same vector keeps every coincidence and
+    // its precision limit. Shifting all operands by the same vector keeps every coincidence and
     // contact (equal inputs stay equal) and makes the result independent of where the part is.
-    let shift = soup_centre(&[&ga, &gb]);
+    let all: Vec<&MeshGL64> = std::iter::once(&ga).chain(gts.iter()).collect();
+    let shift = soup_centre(&all);
     // Shifted value -> input value, per axis, so that every input coordinate comes back bit for
     // bit (x - c + c is not always x in floating point). Only new vertices are rounded on the way
     // back.
-    let restore = restore_maps(&[&ga, &gb], shift);
+    let restore = restore_maps(&all, shift);
     shift_soup(&mut ga, shift, -1.0);
-    shift_soup(&mut gb, shift, -1.0);
-    let plane_size = soup_size(&ga).max(soup_size(&gb));
-    let shared = shared_planes(&ga, &gb, plane_size);
+    for g in &mut gts {
+        shift_soup(g, shift, -1.0);
+    }
+    let plane_size = std::iter::once(&ga).chain(gts.iter()).map(soup_size).fold(0.0f64, f64::max);
+    let shared = shared_planes(std::iter::once(&ga).chain(gts.iter()), plane_size);
     let ma = import(&ga)?;
-    let mb = import(&gb)?;
+    let mut mts: Vec<Manifold> = gts.iter().map(import).collect::<Result<_, _>>()?;
+    // Balanced union of the tools (cheap: tools are small and mostly disjoint).
+    while mts.len() > 1 {
+        let mut next = Vec::with_capacity(mts.len().div_ceil(2));
+        let mut it = mts.into_iter();
+        while let Some(x) = it.next() {
+            next.push(match it.next() {
+                Some(y) => x.union(&y),
+                None => x,
+            });
+        }
+        if let Some(bad) = next.iter().find(|m| m.status() != MfError::NoError) {
+            return Err(format!("exact boolean failed ({:?})", bad.status()));
+        }
+        mts = next;
+    }
+    let mb = mts.pop().ok_or("exact boolean: no tool")?;
     let r = match op {
         BoolOp::Union => ma.union(&mb),
         BoolOp::Difference => ma.difference(&mb),
@@ -351,11 +402,11 @@ pub(crate) fn boolean_exact(
         return Err(format!("exact boolean failed ({:?})", r.status()));
     }
     // Manifold's own topology clean-up at its own (epsilon-level) tolerance: collapses the
-    // degenerate edges and zero-thickness flaps that touching operands leave, without moving any
-    // vertex farther than the kernel's rounding tolerance.
+    // degenerate edges that touching operands leave, without moving any vertex farther than the
+    // kernel's rounding tolerance.
     let r = r.simplify(0.0);
     // Coplanar operands can still leave a zero-thickness flap: two sheets lying in one plane on top
-    // of each other. A flap can only lie in a plane that both operands have a face in, so only the
+    // of each other. A flap can only lie in a plane that two operands have a face in, so only the
     // output triangles in such planes are scanned (see `tris_cross`). When one is found, a rebuild
     // from exact winding numbers (keep w >= 1) removes it, because a flap has the same winding on
     // both sides. Solids that merely touch along an edge or at a point are left as they are. Face
@@ -699,18 +750,23 @@ fn soup_planes(g: &MeshGL64, size: f64) -> Vec<Option<PlaneKey>> {
         .collect()
 }
 
-/// Planes (up to orientation) that both operands have a face in. A key of B also matches A's
-/// neighbouring offset buckets, so a plane that rounds to the next bucket is not missed.
-fn shared_planes(a: &MeshGL64, b: &MeshGL64, size: f64) -> std::collections::HashSet<PlaneKey> {
-    let pa: std::collections::HashSet<PlaneKey> =
-        soup_planes(a, size).into_iter().flatten().collect();
+/// Planes (up to orientation) that faces of two different operands lie in. A plane key also
+/// matches its neighbouring offset buckets, so a plane that rounds to the next bucket is not missed.
+fn shared_planes<'g>(ops: impl Iterator<Item = &'g MeshGL64>, size: f64) -> std::collections::HashSet<PlaneKey> {
+    let mut owner: std::collections::HashMap<PlaneKey, usize> = std::collections::HashMap::new();
     let mut out = std::collections::HashSet::new();
-    for (n, d) in soup_planes(b, size).into_iter().flatten() {
-        for dd in [d - 1, d, d + 1] {
-            if pa.contains(&(n, dd)) {
-                out.insert((n, d));
-                out.insert((n, dd));
+    for (i, g) in ops.enumerate() {
+        let keys: std::collections::HashSet<PlaneKey> = soup_planes(g, size).into_iter().flatten().collect();
+        for &(n, d) in &keys {
+            for dd in [d - 1, d, d + 1] {
+                if owner.get(&(n, dd)).is_some_and(|&o| o != i) {
+                    out.insert((n, d));
+                    out.insert((n, dd));
+                }
             }
+        }
+        for k in keys {
+            owner.entry(k).or_insert(i);
         }
     }
     out
@@ -937,7 +993,7 @@ mod tests {
             [7.0 + 1.8 * t, 3.0, 3.0],
         ]);
         let _ = take_weld_report();
-        weld_coordinates(&a, &mut b).unwrap();
+        weld_coordinates(&[&a], &mut b).unwrap();
         assert_eq!(xs(&b), vec![0.0, 5.0 + 1.2 * t, 7.0 + 1.8 * t]);
         let r = take_weld_report();
         assert_eq!(r.moved, 1);
@@ -957,7 +1013,7 @@ mod tests {
         ]);
         b.tri_verts = vec![0, 1, 2];
         let before = b.vert_properties.clone();
-        assert!(weld_coordinates(&a, &mut b).is_err());
+        assert!(weld_coordinates(&[&a], &mut b).is_err());
         assert_eq!(
             b.vert_properties, before,
             "a refused weld must not change the tool"
@@ -965,7 +1021,7 @@ mod tests {
         // Two different tool coordinates landing on one plane is fine when no tool face flattens.
         let mut ok = gl(&[[0.2 * t, 1.0, 1.0], [0.7 * t, 1.0, 2.0], [3.0, 3.0, 3.0]]);
         ok.tri_verts = vec![0, 2, 1];
-        assert!(weld_coordinates(&a, &mut ok).is_ok());
+        assert!(weld_coordinates(&[&a], &mut ok).is_ok());
     }
 
     /// Far from the origin the ulp term sets the distance (4 ulp of the largest coordinate).
@@ -983,7 +1039,7 @@ mod tests {
                 [x0 + 0.01, 0.004, 0.004],
             ]);
             let before = far.vert_properties.clone();
-            assert!(weld_coordinates(&a, &mut far).is_ok());
+            assert!(weld_coordinates(&[&a], &mut far).is_ok());
             assert_eq!(
                 far.vert_properties, before,
                 "x0={x0}: tool coordinates out of reach must not move"
@@ -996,7 +1052,7 @@ mod tests {
             ]);
             close.tri_verts = vec![0, 1, 2];
             assert!(
-                weld_coordinates(&a, &mut close).is_err(),
+                weld_coordinates(&[&a], &mut close).is_err(),
                 "x0={x0}: must refuse to flatten a tool face"
             );
         }

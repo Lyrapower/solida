@@ -371,3 +371,63 @@ fn cube_matrix_away_from_the_origin() {
         }
     }
 }
+
+fn eval_part(src: &str) -> (Scene, MeshInvariants) {
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    eval_script(&mut s, Dialect::Pipe, src).unwrap_or_else(|e| panic!("{e}"));
+    let inv = MeshInvariants::compute(s.get_part("p").expect("part p"));
+    (s, inv)
+}
+
+/// A run of consecutive adds then cuts is evaluated as one boolean per run (exact kernel). The
+/// result must equal the analytic answer and the op counter must advance once per op, as before.
+#[test]
+fn batched_add_and_cut_runs_match_the_analytic_result() {
+    if legacy() {
+        return;
+    }
+    let (mut s, inv) = eval_part(
+        "p = box(1,1,1) | add(box(1,1,1), at=(0.5,0,0)) | add(box(1,1,1), at=(1,0,0))
+  | cut(box(0.2,2,2), at=(0.25,0,0)) | cut(box(0.2,2,2), at=(1.0,0,0))",
+    );
+    // x from -0.5 to 1.5 (volume 2), minus two slabs of width 0.2: three pieces, volume 1.6.
+    assert!(inv.is_valid_solid() && inv.components == 3, "{inv:?}");
+    assert!((inv.volume - 1.6).abs() < 1e-12, "{}", inv.volume);
+    // Every face of the result carries the id of the last op.
+    let next = s.next_op();
+    let ids: std::collections::BTreeSet<u32> = s.get_part("p").expect("part p").faces.iter().map(|f| f.op_id).collect();
+    assert_eq!(ids.into_iter().collect::<Vec<_>>(), vec![next - 1]);
+}
+
+/// Overlapping and coplanar tools in one run: the batched result equals the analytic one.
+#[test]
+fn batched_run_with_overlapping_coplanar_tools_is_exact() {
+    if legacy() {
+        return;
+    }
+    // Cutters: x in [-0.3,-0.1], [-0.2,0.0] (overlaps the first), [0.0,0.2] (shares the face x=0
+    // with the second), all for z in [0, 0.5] (top face coplanar with the cube's top) and through
+    // in y. Removed: x in [-0.3, 0.2] = 0.5 wide, z in [0, 0.5], y 1 deep: 0.25.
+    let (_, inv) = eval_part(
+        "p = box(1,1,1) | cut(box(0.2,2,0.5), at=(-0.2,0,0.25)) | cut(box(0.2,2,0.5), at=(-0.1,0,0.25))
+  | cut(box(0.2,2,0.5), at=(0.1,0,0.25))",
+    );
+    assert!(inv.is_valid_solid() && inv.components == 1, "{inv:?}");
+    assert!((inv.volume - 0.75).abs() < 1e-12, "{}", inv.volume);
+}
+
+/// A run in which no tool touches the part leaves it unchanged without error, and a run that
+/// removes everything is refused in strict mode exactly as without batching.
+#[test]
+fn batched_runs_keep_the_no_op_and_empty_rules() {
+    if legacy() {
+        return;
+    }
+    let (_, inv) = eval_part("p = box(1,1,1) | cut(box(0.1,0.1,0.1), at=(5,0,0)) | cut(box(0.1,0.1,0.1), at=(-5,0,0))");
+    assert!(inv.is_valid_solid() && (inv.volume - 1.0).abs() < 1e-12, "{inv:?}");
+    let mut s = Scene::new();
+    s.strict_manifold = true;
+    let r = eval_script(&mut s, Dialect::Pipe, "p = box(1,1,1) | cut(box(2,2,1), at=(0,0,0.5)) | cut(box(2,2,1), at=(0,0,-0.5))");
+    assert!(r.is_err(), "removing everything in a batched run must fail in strict mode");
+}

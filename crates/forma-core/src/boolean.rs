@@ -3087,6 +3087,31 @@ pub fn boolean_batch(
         }
         return Ok(acc);
     }
+    // Exact kernel: one pass, A op (T1 ∪ T2 ∪ ..). Overlapping tools are fine (their union is
+    // exact), so no disjoint grouping, pass cap or split fallback is needed.
+    if exact::use_exact() && a.aabb().is_valid() {
+        let refs: Vec<&PolyMesh> = tools.iter().filter(|t| t.aabb().is_valid()).collect();
+        if refs.is_empty() {
+            return Ok(a.clone());
+        }
+        let res = exact::boolean_exact_many(a, &refs, op, b_name.map(|n| format!("bool:{n}")).as_deref(), op_id)?;
+        // The silent-no-op safety net judges one tool at a time. When the batched result is empty
+        // or looks like A unchanged, redo the run tool by tool so that the net (and its message)
+        // applies exactly as without batching.
+        let suspicious = res.faces.is_empty()
+            || (res.verts.len() == a.verts.len() && {
+                let (va, vr) = (a.signed_volume(), res.signed_volume());
+                (va - vr).abs() <= 1e-12 * va.abs()
+            });
+        if !suspicious {
+            return Ok(res);
+        }
+        let mut acc = a.clone();
+        for t in tools {
+            acc = boolean_op(&acc, t, op, b_name, op_id)?;
+        }
+        return Ok(acc);
+    }
     // Partition tools into bounded pairwise-disjoint batches (keeps 4-hole flanges in 1 pass
     // while preventing 8-20+ hole rows from shattering 2 giant plate triangles with 500+ planes).
     const MAX_BATCH_TOOLS: usize = 4;
