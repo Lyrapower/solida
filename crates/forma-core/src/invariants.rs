@@ -377,7 +377,9 @@ impl MeshInvariants {
     }
 
     pub fn summary_line(&self, name: &str) -> String {
-        let wt = if self.watertight && self.consistent_winding {
+        let wt = if self.faces == 0 && self.verts == 0 {
+            "empty"
+        } else if self.watertight && self.consistent_winding {
             "ok"
         } else {
             "BAD"

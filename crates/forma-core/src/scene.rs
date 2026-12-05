@@ -1283,7 +1283,15 @@ impl Scene {
         for (name, entry) in &self.parts {
             let inv = &entry.inv;
             let mut part_has_issue = false;
-            if !inv.watertight || !inv.consistent_winding || inv.non_manifold_edges > 0 || inv.nan_verts > 0 || inv.has_negligible_volume() {
+            if inv.faces == 0 && inv.verts == 0 {
+                // Empty is a result, not a failure: the exact kernel returned no geometry (the tool
+                // contains the part, or the operands do not overlap). Strict mode refuses to keep
+                // an empty part; without strict mode it is reported, not counted as invalid.
+                part_has_issue = true;
+                warnings.push(format!(
+                    "part '{name}' is empty: the result has no geometry (strict mode rejects this)"
+                ));
+            } else if !inv.watertight || !inv.consistent_winding || inv.non_manifold_edges > 0 || inv.nan_verts > 0 || inv.has_negligible_volume() {
                 all_manifold = false;
                 part_has_issue = true;
                 warnings.push(format!(

@@ -1,0 +1,632 @@
+[
+  {
+    "s": 0.001,
+    "d": 0,
+    "op": "add",
+    "expected": 8e-9,
+    "vol": 8.000000000000002e-9,
+    "ok": true,
+    "pass": true,
+    "text": "OK [17.91ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=0.000 bbox=[-0.00,-0.00,-0.00]..[0.00,0.00,0.00] size=[0.00,0.00,0.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=0.000)"
+  },
+  {
+    "s": 0.001,
+    "d": 0,
+    "op": "cut",
+    "expected": 0,
+    "vol": 0,
+    "ok": false,
+    "pass": false,
+    "text": "Error: line 1: invariant violation on 'a': empty result: no geometry is left (for cut/intersect the tool contains the part, the operands do not overlap, or what remains is thinner than the boolean tolerance) (auto-rolled back)"
+  },
+  {
+    "s": 0.001,
+    "d": 0,
+    "op": "intersect",
+    "expected": 8e-9,
+    "vol": 8.000000000000002e-9,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.28ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=0.000 bbox=[-0.00,-0.00,-0.00]..[0.00,0.00,0.00] size=[0.00,0.00,0.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=0.000)"
+  },
+  {
+    "s": 0.001,
+    "d": 0.5,
+    "op": "add",
+    "expected": 1e-8,
+    "vol": 9.999999999999999e-9,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.54ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=0.000 bbox=[-0.00,-0.00,-0.00]..[0.00,0.00,0.00] size=[0.00,0.00,0.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=0.000)"
+  },
+  {
+    "s": 0.001,
+    "d": 0.5,
+    "op": "cut",
+    "expected": 1.9999999999999997e-9,
+    "vol": 2e-9,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.59ms] parts=1\n- a: V=12 F=20 WT=ok NM=0 B=0 g=0 vol=0.000 bbox=[-0.00,-0.00,-0.00]..[-0.00,0.00,0.00] size=[0.00,0.00,0.00]\n  tags: back(3) bottom(3) front(3) left(8) top(3)\ndiff: +a (vol=0.000)"
+  },
+  {
+    "s": 0.001,
+    "d": 0.5,
+    "op": "intersect",
+    "expected": 6.000000000000001e-9,
+    "vol": 6e-9,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.35ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=0.000 bbox=[-0.00,-0.00,-0.00]..[0.00,0.00,0.00] size=[0.00,0.00,0.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=0.000)"
+  },
+  {
+    "s": 0.001,
+    "d": 1,
+    "op": "add",
+    "expected": 1.2000000000000002e-8,
+    "vol": 1.2e-8,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.45ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=0.000 bbox=[-0.00,-0.00,-0.00]..[0.00,0.00,0.00] size=[0.00,0.00,0.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=0.000)"
+  },
+  {
+    "s": 0.001,
+    "d": 1,
+    "op": "cut",
+    "expected": 4e-9,
+    "vol": 3.9999999999999994e-9,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.51ms] parts=1\n- a: V=12 F=20 WT=ok NM=0 B=0 g=0 vol=0.000 bbox=[-0.00,-0.00,-0.00]..[-0.00,0.00,0.00] size=[0.00,0.00,0.00]\n  tags: back(3) bottom(3) front(3) left(8) top(3)\ndiff: +a (vol=0.000)"
+  },
+  {
+    "s": 0.001,
+    "d": 1,
+    "op": "intersect",
+    "expected": 4e-9,
+    "vol": 4.000000000000002e-9,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.57ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=0.000 bbox=[-0.00,-0.00,-0.00]..[0.00,0.00,0.00] size=[0.00,0.00,0.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=0.000)"
+  },
+  {
+    "s": 0.001,
+    "d": 1.999999,
+    "op": "add",
+    "expected": 1.5999996e-8,
+    "vol": 1.5999994000000667e-8,
+    "ok": true,
+    "pass": false,
+    "text": "OK [0.64ms] parts=1\n- a: V=12 F=20 WT=ok NM=0 B=0 g=0 vol=0.000 bbox=[-0.00,-0.00,-0.00]..[0.00,0.00,0.00] size=[0.00,0.00,0.00]\n  tags: back(4) bottom(4) front(4) left(2) right(2) top(4)\ndiff: +a (vol=0.000)"
+  },
+  {
+    "s": 0.001,
+    "d": 1.999999,
+    "op": "cut",
+    "expected": 7.999996000000001e-9,
+    "vol": 7.999994666667335e-9,
+    "ok": true,
+    "pass": false,
+    "text": "OK [0.44ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=0.000 bbox=[-0.00,-0.00,-0.00]..[0.00,0.00,0.00] size=[0.00,0.00,0.00]\n  tags: back(2) bottom(2) front(2) left(4) top(2)\ndiff: +a (vol=0.000)"
+  },
+  {
+    "s": 0.001,
+    "d": 1.999999,
+    "op": "intersect",
+    "expected": 3.999999999670934e-15,
+    "vol": 0,
+    "ok": false,
+    "pass": false,
+    "text": "Error: line 1: invariant violation on 'a': zero or negligible volume solid (vol=1.446e-25, vol/area^1.5=6.4e-18, minimum 1e-9) (auto-rolled back)"
+  },
+  {
+    "s": 0.001,
+    "d": 2,
+    "op": "add",
+    "expected": 1.6e-8,
+    "vol": 1.6e-8,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.42ms] parts=1\n- a: V=12 F=20 WT=ok NM=0 B=0 g=0 vol=0.000 bbox=[-0.00,-0.00,-0.00]..[0.00,0.00,0.00] size=[0.00,0.00,0.00]\n  tags: back(4) bottom(4) front(4) left(2) right(2) top(4)\ndiff: +a (vol=0.000)"
+  },
+  {
+    "s": 0.001,
+    "d": 2,
+    "op": "cut",
+    "expected": 8e-9,
+    "vol": 8e-9,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.33ms] parts=1\n- a: V=9 F=14 WT=ok NM=0 B=0 g=0 vol=0.000 bbox=[-0.00,-0.00,-0.00]..[0.00,0.00,0.00] size=[0.00,0.00,0.00]\n  tags: back(2) bottom(2) front(2) left(2) right(4) top(2)\ndiff: +a (vol=0.000)"
+  },
+  {
+    "s": 0.001,
+    "d": 2,
+    "op": "intersect",
+    "expected": 0,
+    "vol": 0,
+    "ok": false,
+    "pass": false,
+    "text": "Error: line 1: invariant violation on 'a': empty result: no geometry is left (for cut/intersect the tool contains the part, the operands do not overlap, or what remains is thinner than the boolean tolerance) (auto-rolled back)"
+  },
+  {
+    "s": 0.001,
+    "d": 2.000001,
+    "op": "add",
+    "expected": 1.6e-8,
+    "vol": 1.5999078444142684e-8,
+    "ok": true,
+    "pass": false,
+    "text": "OK [2.47ms] parts=1\n- a: V=22 F=40 WT=ok NM=0 B=0 g=0 vol=0.000 bbox=[-0.00,-0.00,-0.00]..[0.00,0.00,0.00] size=[0.00,0.00,0.00]\n  tags: back(6) bottom(7) front(6) left(9) right(6) top(6)\ndiff: +a (vol=0.000)\nWARN: part 'a' has 6 micro-sliver faces"
+  },
+  {
+    "s": 0.001,
+    "d": 2.000001,
+    "op": "cut",
+    "expected": 8e-9,
+    "vol": 8.000000000000002e-9,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.22ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=0.000 bbox=[-0.00,-0.00,-0.00]..[0.00,0.00,0.00] size=[0.00,0.00,0.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=0.000)"
+  },
+  {
+    "s": 0.001,
+    "d": 2.000001,
+    "op": "intersect",
+    "expected": 0,
+    "vol": 0,
+    "ok": false,
+    "pass": false,
+    "text": "Error: line 1: invariant violation on 'a': empty result: no geometry is left (for cut/intersect the tool contains the part, the operands do not overlap, or what remains is thinner than the boolean tolerance) (auto-rolled back)"
+  },
+  {
+    "s": 0.001,
+    "d": 3,
+    "op": "add",
+    "expected": 1.6e-8,
+    "vol": 1.5999999999999994e-8,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.98ms] parts=1\n- a: V=16 F=12 WT=ok NM=0 B=0 g=0 vol=0.000 bbox=[-0.00,-0.00,-0.00]..[0.00,0.00,0.00] size=[0.01,0.00,0.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=0.000)"
+  },
+  {
+    "s": 0.001,
+    "d": 3,
+    "op": "cut",
+    "expected": 8e-9,
+    "vol": 8.000000000000002e-9,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.16ms] parts=1\n- a: V=8 F=6 WT=ok NM=0 B=0 g=0 vol=0.000 bbox=[-0.00,-0.00,-0.00]..[0.00,0.00,0.00] size=[0.00,0.00,0.00]\n  tags: back(1) bottom(1) front(1) left(1) right(1) top(1)\ndiff: +a (vol=0.000)"
+  },
+  {
+    "s": 0.001,
+    "d": 3,
+    "op": "intersect",
+    "expected": 0,
+    "vol": 0,
+    "ok": false,
+    "pass": false,
+    "text": "Error: line 1: invariant violation on 'a': empty result: no geometry is left (for cut/intersect the tool contains the part, the operands do not overlap, or what remains is thinner than the boolean tolerance) (auto-rolled back)"
+  },
+  {
+    "s": 1,
+    "d": 0,
+    "op": "add",
+    "expected": 8,
+    "vol": 8,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.34ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=8.000 bbox=[-1.00,-1.00,-1.00]..[1.00,1.00,1.00] size=[2.00,2.00,2.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=8.000)"
+  },
+  {
+    "s": 1,
+    "d": 0,
+    "op": "cut",
+    "expected": 0,
+    "vol": 0,
+    "ok": false,
+    "pass": false,
+    "text": "Error: line 1: invariant violation on 'a': empty result: no geometry is left (for cut/intersect the tool contains the part, the operands do not overlap, or what remains is thinner than the boolean tolerance) (auto-rolled back)"
+  },
+  {
+    "s": 1,
+    "d": 0,
+    "op": "intersect",
+    "expected": 8,
+    "vol": 8,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.32ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=8.000 bbox=[-1.00,-1.00,-1.00]..[1.00,1.00,1.00] size=[2.00,2.00,2.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=8.000)"
+  },
+  {
+    "s": 1,
+    "d": 0.5,
+    "op": "add",
+    "expected": 10,
+    "vol": 10,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.38ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=10.000 bbox=[-1.00,-1.00,-1.00]..[1.50,1.00,1.00] size=[2.50,2.00,2.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=10.000)"
+  },
+  {
+    "s": 1,
+    "d": 0.5,
+    "op": "cut",
+    "expected": 2,
+    "vol": 2,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.31ms] parts=1\n- a: V=12 F=20 WT=ok NM=0 B=0 g=0 vol=2.000 bbox=[-1.00,-1.00,-1.00]..[-0.50,1.00,1.00] size=[0.50,2.00,2.00]\n  tags: back(3) bottom(3) front(3) left(8) top(3)\ndiff: +a (vol=2.000)"
+  },
+  {
+    "s": 1,
+    "d": 0.5,
+    "op": "intersect",
+    "expected": 6,
+    "vol": 6,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.32ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=6.000 bbox=[-0.50,-1.00,-1.00]..[1.00,1.00,1.00] size=[1.50,2.00,2.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=6.000)"
+  },
+  {
+    "s": 1,
+    "d": 1,
+    "op": "add",
+    "expected": 12,
+    "vol": 12,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.50ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=12.000 bbox=[-1.00,-1.00,-1.00]..[2.00,1.00,1.00] size=[3.00,2.00,2.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=12.000)"
+  },
+  {
+    "s": 1,
+    "d": 1,
+    "op": "cut",
+    "expected": 4,
+    "vol": 4,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.43ms] parts=1\n- a: V=12 F=20 WT=ok NM=0 B=0 g=0 vol=4.000 bbox=[-1.00,-1.00,-1.00]..[0.00,1.00,1.00] size=[1.00,2.00,2.00]\n  tags: back(3) bottom(3) front(3) left(8) top(3)\ndiff: +a (vol=4.000)"
+  },
+  {
+    "s": 1,
+    "d": 1,
+    "op": "intersect",
+    "expected": 4,
+    "vol": 4,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.45ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=4.000 bbox=[0.00,-1.00,-1.00]..[1.00,1.00,1.00] size=[1.00,2.00,2.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=4.000)"
+  },
+  {
+    "s": 1,
+    "d": 1.999999,
+    "op": "add",
+    "expected": 15.999996,
+    "vol": 15.999994000000337,
+    "ok": true,
+    "pass": false,
+    "text": "OK [0.49ms] parts=1\n- a: V=15 F=26 WT=ok NM=0 B=0 g=0 vol=16.000 bbox=[-1.00,-1.00,-1.00]..[3.00,1.00,1.00] size=[4.00,2.00,2.00]\n  tags: back(8) bottom(4) front(4) left(2) right(2) top(6)\ndiff: +a (vol=16.000)\nWARN: part 'a' has 1 micro-sliver faces"
+  },
+  {
+    "s": 1,
+    "d": 1.999999,
+    "op": "cut",
+    "expected": 7.999996,
+    "vol": 7.9999933333349995,
+    "ok": true,
+    "pass": false,
+    "text": "OK [0.38ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=8.000 bbox=[-1.00,-1.00,-1.00]..[1.00,1.00,1.00] size=[2.00,2.00,2.00]\n  tags: back(2) bottom(2) front(2) left(4) top(2)\ndiff: +a (vol=8.000)"
+  },
+  {
+    "s": 1,
+    "d": 1.999999,
+    "op": "intersect",
+    "expected": 0.0000039999999996709334,
+    "vol": 0.0000019999993331688,
+    "ok": true,
+    "pass": false,
+    "text": "OK [0.37ms] parts=1\n- a: V=6 F=8 WT=ok NM=0 B=0 g=0 vol=0.000 bbox=[1.00,-1.00,-1.00]..[1.00,1.00,1.00] size=[0.00,2.00,2.00]\n  tags: back(1) front(1) left(2) right(2) top(2)\ndiff: +a (vol=0.000)"
+  },
+  {
+    "s": 1,
+    "d": 2,
+    "op": "add",
+    "expected": 16,
+    "vol": 16,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.24ms] parts=1\n- a: V=12 F=20 WT=ok NM=0 B=0 g=0 vol=16.000 bbox=[-1.00,-1.00,-1.00]..[3.00,1.00,1.00] size=[4.00,2.00,2.00]\n  tags: back(4) bottom(4) front(4) left(2) right(2) top(4)\ndiff: +a (vol=16.000)"
+  },
+  {
+    "s": 1,
+    "d": 2,
+    "op": "cut",
+    "expected": 8,
+    "vol": 8,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.25ms] parts=1\n- a: V=9 F=14 WT=ok NM=0 B=0 g=0 vol=8.000 bbox=[-1.00,-1.00,-1.00]..[1.00,1.00,1.00] size=[2.00,2.00,2.00]\n  tags: back(2) bottom(2) front(2) left(2) right(4) top(2)\ndiff: +a (vol=8.000)"
+  },
+  {
+    "s": 1,
+    "d": 2,
+    "op": "intersect",
+    "expected": 0,
+    "vol": 0,
+    "ok": false,
+    "pass": false,
+    "text": "Error: line 1: invariant violation on 'a': empty result: no geometry is left (for cut/intersect the tool contains the part, the operands do not overlap, or what remains is thinner than the boolean tolerance) (auto-rolled back)"
+  },
+  {
+    "s": 1,
+    "d": 2.000001,
+    "op": "add",
+    "expected": 16,
+    "vol": 15.999999999999998,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.39ms] parts=1\n- a: V=16 F=24 WT=ok NM=0 B=0 g=0 vol=16.000 bbox=[-1.00,-1.00,-1.00]..[3.00,1.00,1.00] size=[4.00,2.00,2.00]\n  tags: back(4) bottom(4) front(4) left(4) right(4) top(4)\ndiff: +a (vol=16.000)"
+  },
+  {
+    "s": 1,
+    "d": 2.000001,
+    "op": "cut",
+    "expected": 8,
+    "vol": 8,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.27ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=8.000 bbox=[-1.00,-1.00,-1.00]..[1.00,1.00,1.00] size=[2.00,2.00,2.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=8.000)"
+  },
+  {
+    "s": 1,
+    "d": 2.000001,
+    "op": "intersect",
+    "expected": 0,
+    "vol": 0,
+    "ok": false,
+    "pass": false,
+    "text": "Error: line 1: invariant violation on 'a': empty result: no geometry is left (for cut/intersect the tool contains the part, the operands do not overlap, or what remains is thinner than the boolean tolerance) (auto-rolled back)"
+  },
+  {
+    "s": 1,
+    "d": 3,
+    "op": "add",
+    "expected": 16,
+    "vol": 16,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.16ms] parts=1\n- a: V=16 F=12 WT=ok NM=0 B=0 g=0 vol=16.000 bbox=[-1.00,-1.00,-1.00]..[4.00,1.00,1.00] size=[5.00,2.00,2.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=16.000)"
+  },
+  {
+    "s": 1,
+    "d": 3,
+    "op": "cut",
+    "expected": 8,
+    "vol": 8,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.24ms] parts=1\n- a: V=8 F=6 WT=ok NM=0 B=0 g=0 vol=8.000 bbox=[-1.00,-1.00,-1.00]..[1.00,1.00,1.00] size=[2.00,2.00,2.00]\n  tags: back(1) bottom(1) front(1) left(1) right(1) top(1)\ndiff: +a (vol=8.000)"
+  },
+  {
+    "s": 1,
+    "d": 3,
+    "op": "intersect",
+    "expected": 0,
+    "vol": 0,
+    "ok": false,
+    "pass": false,
+    "text": "Error: line 1: invariant violation on 'a': empty result: no geometry is left (for cut/intersect the tool contains the part, the operands do not overlap, or what remains is thinner than the boolean tolerance) (auto-rolled back)"
+  },
+  {
+    "s": 1000,
+    "d": 0,
+    "op": "add",
+    "expected": 8000000000,
+    "vol": 8000000000,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.33ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=8000000000.000 bbox=[-1000.00,-1000.00,-1000.00]..[1000.00,1000.00,1000.00] size=[2000.00,2000.00,2000.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=8000000000.000)"
+  },
+  {
+    "s": 1000,
+    "d": 0,
+    "op": "cut",
+    "expected": 0,
+    "vol": 0,
+    "ok": false,
+    "pass": false,
+    "text": "Error: line 1: invariant violation on 'a': empty result: no geometry is left (for cut/intersect the tool contains the part, the operands do not overlap, or what remains is thinner than the boolean tolerance) (auto-rolled back)"
+  },
+  {
+    "s": 1000,
+    "d": 0,
+    "op": "intersect",
+    "expected": 8000000000,
+    "vol": 8000000000,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.31ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=8000000000.000 bbox=[-1000.00,-1000.00,-1000.00]..[1000.00,1000.00,1000.00] size=[2000.00,2000.00,2000.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=8000000000.000)"
+  },
+  {
+    "s": 1000,
+    "d": 0.5,
+    "op": "add",
+    "expected": 10000000000,
+    "vol": 10000000000,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.49ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=10000000000.000 bbox=[-1000.00,-1000.00,-1000.00]..[1500.00,1000.00,1000.00] size=[2500.00,2000.00,2000.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=10000000000.000)"
+  },
+  {
+    "s": 1000,
+    "d": 0.5,
+    "op": "cut",
+    "expected": 2000000000,
+    "vol": 2000000000,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.37ms] parts=1\n- a: V=12 F=20 WT=ok NM=0 B=0 g=0 vol=2000000000.000 bbox=[-1000.00,-1000.00,-1000.00]..[-500.00,1000.00,1000.00] size=[500.00,2000.00,2000.00]\n  tags: back(3) bottom(3) front(3) left(8) top(3)\ndiff: +a (vol=2000000000.000)"
+  },
+  {
+    "s": 1000,
+    "d": 0.5,
+    "op": "intersect",
+    "expected": 6000000000,
+    "vol": 6000000000,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.41ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=6000000000.000 bbox=[-500.00,-1000.00,-1000.00]..[1000.00,1000.00,1000.00] size=[1500.00,2000.00,2000.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=6000000000.000)"
+  },
+  {
+    "s": 1000,
+    "d": 1,
+    "op": "add",
+    "expected": 12000000000,
+    "vol": 12000000000,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.47ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=12000000000.000 bbox=[-1000.00,-1000.00,-1000.00]..[2000.00,1000.00,1000.00] size=[3000.00,2000.00,2000.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=12000000000.000)"
+  },
+  {
+    "s": 1000,
+    "d": 1,
+    "op": "cut",
+    "expected": 4000000000,
+    "vol": 4000000000,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.39ms] parts=1\n- a: V=12 F=20 WT=ok NM=0 B=0 g=0 vol=4000000000.000 bbox=[-1000.00,-1000.00,-1000.00]..[-0.00,1000.00,1000.00] size=[1000.00,2000.00,2000.00]\n  tags: back(3) bottom(3) front(3) left(8) top(3)\ndiff: +a (vol=4000000000.000)"
+  },
+  {
+    "s": 1000,
+    "d": 1,
+    "op": "intersect",
+    "expected": 4000000000,
+    "vol": 4000000000,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.48ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=4000000000.000 bbox=[-0.00,-1000.00,-1000.00]..[1000.00,1000.00,1000.00] size=[1000.00,2000.00,2000.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=4000000000.000)"
+  },
+  {
+    "s": 1000,
+    "d": 1.999999,
+    "op": "add",
+    "expected": 15999996000,
+    "vol": 15999990000.002005,
+    "ok": true,
+    "pass": false,
+    "text": "OK [0.40ms] parts=1\n- a: V=12 F=20 WT=ok NM=0 B=0 g=0 vol=15999990000.002 bbox=[-1000.00,-1000.00,-1000.00]..[3000.00,1000.00,1000.00] size=[4000.00,2000.00,2000.00]\n  tags: back(4) bottom(4) front(4) left(2) right(2) top(4)\ndiff: +a (vol=15999990000.002)"
+  },
+  {
+    "s": 1000,
+    "d": 1.999999,
+    "op": "cut",
+    "expected": 7999996000,
+    "vol": 7999993333.335,
+    "ok": true,
+    "pass": false,
+    "text": "OK [0.32ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=7999993333.335 bbox=[-1000.00,-1000.00,-1000.00]..[1000.00,1000.00,1000.00] size=[2000.00,2000.00,2000.00]\n  tags: back(2) bottom(2) front(2) left(4) top(2)\ndiff: +a (vol=7999993333.335)"
+  },
+  {
+    "s": 1000,
+    "d": 1.999999,
+    "op": "intersect",
+    "expected": 3999.9999996709334,
+    "vol": 0,
+    "ok": false,
+    "pass": false,
+    "text": "Error: line 1: invariant violation on 'a': zero or negligible volume solid (vol=0.000e0, vol/area^1.5=0.0e0, minimum 1e-9) (auto-rolled back)"
+  },
+  {
+    "s": 1000,
+    "d": 2,
+    "op": "add",
+    "expected": 16000000000,
+    "vol": 16000000000,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.34ms] parts=1\n- a: V=12 F=20 WT=ok NM=0 B=0 g=0 vol=16000000000.000 bbox=[-1000.00,-1000.00,-1000.00]..[3000.00,1000.00,1000.00] size=[4000.00,2000.00,2000.00]\n  tags: back(4) bottom(4) front(4) left(2) right(2) top(4)\ndiff: +a (vol=16000000000.000)"
+  },
+  {
+    "s": 1000,
+    "d": 2,
+    "op": "cut",
+    "expected": 8000000000,
+    "vol": 8000000000,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.28ms] parts=1\n- a: V=9 F=14 WT=ok NM=0 B=0 g=0 vol=8000000000.000 bbox=[-1000.00,-1000.00,-1000.00]..[1000.00,1000.00,1000.00] size=[2000.00,2000.00,2000.00]\n  tags: back(2) bottom(2) front(2) left(2) right(4) top(2)\ndiff: +a (vol=8000000000.000)"
+  },
+  {
+    "s": 1000,
+    "d": 2,
+    "op": "intersect",
+    "expected": 0,
+    "vol": 0,
+    "ok": false,
+    "pass": false,
+    "text": "Error: line 1: invariant violation on 'a': empty result: no geometry is left (for cut/intersect the tool contains the part, the operands do not overlap, or what remains is thinner than the boolean tolerance) (auto-rolled back)"
+  },
+  {
+    "s": 1000,
+    "d": 2.000001,
+    "op": "add",
+    "expected": 16000000000,
+    "vol": 15999078444.142677,
+    "ok": true,
+    "pass": false,
+    "text": "OK [1.70ms] parts=1\n- a: V=22 F=40 WT=ok NM=0 B=0 g=0 vol=15999078444.143 bbox=[-1000.00,-1000.00,-1000.04]..[2999.86,1000.04,1000.00] size=[3999.86,2000.04,2000.04]\n  tags: back(6) bottom(7) front(6) left(9) right(6) top(6)\ndiff: +a (vol=15999078444.143)"
+  },
+  {
+    "s": 1000,
+    "d": 2.000001,
+    "op": "cut",
+    "expected": 8000000000,
+    "vol": 7999999999.999999,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.27ms] parts=1\n- a: V=8 F=12 WT=ok NM=0 B=0 g=0 vol=8000000000.000 bbox=[-1000.00,-1000.00,-1000.00]..[1000.00,1000.00,1000.00] size=[2000.00,2000.00,2000.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=8000000000.000)"
+  },
+  {
+    "s": 1000,
+    "d": 2.000001,
+    "op": "intersect",
+    "expected": 0,
+    "vol": 0,
+    "ok": false,
+    "pass": false,
+    "text": "Error: line 1: invariant violation on 'a': empty result: no geometry is left (for cut/intersect the tool contains the part, the operands do not overlap, or what remains is thinner than the boolean tolerance) (auto-rolled back)"
+  },
+  {
+    "s": 1000,
+    "d": 3,
+    "op": "add",
+    "expected": 16000000000,
+    "vol": 16000000000,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.26ms] parts=1\n- a: V=16 F=12 WT=ok NM=0 B=0 g=0 vol=16000000000.000 bbox=[-1000.00,-1000.00,-1000.00]..[4000.00,1000.00,1000.00] size=[5000.00,2000.00,2000.00]\n  tags: back(2) bottom(2) front(2) left(2) right(2) top(2)\ndiff: +a (vol=16000000000.000)"
+  },
+  {
+    "s": 1000,
+    "d": 3,
+    "op": "cut",
+    "expected": 8000000000,
+    "vol": 8000000000,
+    "ok": true,
+    "pass": true,
+    "text": "OK [0.17ms] parts=1\n- a: V=8 F=6 WT=ok NM=0 B=0 g=0 vol=8000000000.000 bbox=[-1000.00,-1000.00,-1000.00]..[1000.00,1000.00,1000.00] size=[2000.00,2000.00,2000.00]\n  tags: back(1) bottom(1) front(1) left(1) right(1) top(1)\ndiff: +a (vol=8000000000.000)"
+  },
+  {
+    "s": 1000,
+    "d": 3,
+    "op": "intersect",
+    "expected": 0,
+    "vol": 0,
+    "ok": false,
+    "pass": false,
+    "text": "Error: line 1: invariant violation on 'a': empty result: no geometry is left (for cut/intersect the tool contains the part, the operands do not overlap, or what remains is thinner than the boolean tolerance) (auto-rolled back)"
+  }
+]

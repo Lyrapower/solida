@@ -28,6 +28,46 @@ jobs:
           -p forma-core -p forma-lang -p forma-cli -p forma-mcp -p forma-server
           -- --skip test_10000_fuzzed_modeling_operations_zero_crashes_zero_nans
 
+  macos-tests:
+    name: Rust tests (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run Rust workspace test suite
+        run: >
+          cargo test --locked --release
+          -p forma-core -p forma-lang -p forma-cli -p forma-mcp -p forma-server
+          -- --skip test_10000_fuzzed_modeling_operations_zero_crashes_zero_nans
+
+  truth-table-gate:
+    name: Boolean truth table (Astra v3 gate)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Gate self-tests
+        run: python3 -B -m unittest discover -s audit/truth-table-v3 -v
+      - name: Build the native CLI
+        run: cargo build --locked --release -p forma-cli
+      - name: Export the 63-case matrix (kernel level) and enforce the gate
+        run: |
+          python3 -I audit/export_observations.py target/release/forma kernel obs-kernel.json
+          python3 -I -B audit/truth-table-v3/box_gate.py obs-kernel.json --report ev-kernel.json --html tt-kernel.html --enforce
+      - name: Strict-mode matrix (empty results are refused by design; report only)
+        run: |
+          python3 -I audit/export_observations.py target/release/forma strict obs-strict.json
+          python3 -I -B audit/truth-table-v3/box_gate.py obs-strict.json --report ev-strict.json --html tt-strict.html || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: truth-table
+          path: |
+            obs-*.json
+            ev-*.json
+            tt-*.html
+
   wasm-npm-smoke:
     name: WASM & npm smoke
     runs-on: ubuntu-latest

@@ -27,6 +27,8 @@ use std::f64::consts::PI;
 
 const PLANE_EPS: f64 = 1e-7;
 
+mod exact;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoolOp {
     Union,
@@ -2869,6 +2871,9 @@ fn boolean_op_unchecked(
 ) -> Result<PolyMesh, String> {
     let bb_a = a.aabb();
     let bb_b = b.aabb();
+    if bb_a.is_valid() && bb_b.is_valid() && exact::use_exact() {
+        return exact::boolean_exact(a, b, op, b_name.map(|n| format!("bool:{n}")).as_deref(), op_id);
+    }
     if !bb_a.is_valid() || !bb_b.is_valid() {
         return Ok(match op {
             BoolOp::Union => {
@@ -3299,6 +3304,20 @@ pub fn has_overlapping_components(mesh: &PolyMesh) -> bool {
 /// single triangle BVH finds candidate pairs across shells. A work budget bounds pathological
 /// layouts; when it runs out the result is `Unverified` instead of a multi-minute stall.
 pub fn check_overlapping_components(mesh: &PolyMesh) -> OverlapCheck {
+    let verdict = check_overlapping_components_legacy(mesh);
+    // The legacy check uses tolerances, so shells the exact kernel leaves touching along a face,
+    // edge or vertex read as "overlapping". Ask the exact kernel before rejecting.
+    if verdict != OverlapCheck::Clear && exact::use_exact() {
+        match exact::components_overlap_exact(mesh) {
+            Some(false) => return OverlapCheck::Clear,
+            Some(true) => return OverlapCheck::Overlap,
+            None => {}
+        }
+    }
+    verdict
+}
+
+fn check_overlapping_components_legacy(mesh: &PolyMesh) -> OverlapCheck {
     let n_faces = mesh.faces.len();
     if n_faces < 2 {
         return OverlapCheck::Clear;
@@ -3702,6 +3721,18 @@ pub fn check_self_intersections(mesh: &PolyMesh, budget: u64) -> OverlapCheck {
 /// Same as [`check_self_intersections`], also returning the world-space midpoint of the first
 /// self-intersecting triangle pair when `OverlapCheck::Overlap` is found.
 pub fn check_self_intersections_with_witness(mesh: &PolyMesh, budget: u64) -> (OverlapCheck, Option<Vec3>) {
+    let verdict = check_self_intersections_with_witness_legacy(mesh, budget);
+    if verdict.0 != OverlapCheck::Clear && exact::use_exact() {
+        match exact::self_intersects_exact(mesh) {
+            Some(false) => return (OverlapCheck::Clear, None),
+            Some(true) if verdict.0 == OverlapCheck::Unverified => return (OverlapCheck::Overlap, None),
+            _ => {}
+        }
+    }
+    verdict
+}
+
+fn check_self_intersections_with_witness_legacy(mesh: &PolyMesh, budget: u64) -> (OverlapCheck, Option<Vec3>) {
     // World axes first; thin diagonal geometry that defeats axis-aligned boxes gets fast
     // probes in the dominant edge frame and deterministic fallback frames before spending the
     // full budget.
