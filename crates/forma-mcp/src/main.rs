@@ -235,25 +235,34 @@ impl Sandbox {
         if given.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
             return Err(format!("ERR: path '{p}' contains '..'; outputs must stay inside the server root"));
         }
-        let full = if given.is_absolute() { given.to_path_buf() } else { root.join(given) };
-        if !full.starts_with(root) {
-            return Err(format!("ERR: path '{p}' is outside the server root '{}'", root.display()));
-        }
-        if full.file_name().is_none() {
+        let joined = if given.is_absolute() { given.to_path_buf() } else { root.join(given) };
+        let Some(name) = joined.file_name().map(|n| n.to_os_string()) else {
             return Err(format!("ERR: path '{p}' names no file"));
-        }
-        // Deepest ancestor that exists must resolve (following symlinks) inside the root.
-        let mut anc = full.parent().map(Path::to_path_buf).unwrap_or_else(|| root.clone());
+        };
+        // Resolve the deepest existing ancestor (following symlinks, so /var and /private/var
+        // on macOS are the same place) and require it inside the root; the not-yet-existing rest
+        // of the path is appended to that canonical prefix.
+        let parent = joined.parent().map(Path::to_path_buf).unwrap_or_else(|| root.clone());
+        let mut anc = parent.clone();
+        let mut rest: Vec<std::ffi::OsString> = Vec::new();
         while !anc.exists() {
-            match anc.parent() {
-                Some(up) => anc = up.to_path_buf(),
-                None => break,
+            match (anc.file_name().map(|n| n.to_os_string()), anc.parent()) {
+                (Some(n), Some(up)) => {
+                    rest.push(n);
+                    anc = up.to_path_buf();
+                }
+                _ => break,
             }
         }
         let canon = std::fs::canonicalize(&anc).map_err(|e| format!("ERR: cannot resolve '{}': {e}", anc.display()))?;
         if !canon.starts_with(root) {
-            return Err(format!("ERR: path '{p}' leads outside the server root through '{}'", anc.display()));
+            return Err(format!("ERR: path '{p}' is outside the server root '{}'", root.display()));
         }
+        let mut full = canon;
+        for n in rest.into_iter().rev() {
+            full.push(n);
+        }
+        full.push(name);
         if let Ok(meta) = std::fs::symlink_metadata(&full) {
             if meta.file_type().is_symlink() {
                 return Err(format!("ERR: refusing to write '{p}': it is a symlink"));

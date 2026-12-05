@@ -122,6 +122,14 @@ okp = os.path.join(root, "sub", "ok.glb")
 check("export inside the root works", not err and os.path.exists(okp) and os.path.getsize(okp) > 0, text[:120])
 err, text = s.tool("export", {"path": os.path.join(root, "abs_ok.stl")})
 check("absolute path inside the root works", not err and os.path.exists(os.path.join(root, "abs_ok.stl")), text[:120])
+alias = os.path.join(t, "alias_of_root")  # like macOS /var -> /private/var
+os.symlink(root, alias)
+err, text = s.tool("export", {"path": os.path.join(alias, "via_alias.stl")})
+check("absolute path through a symlinked alias of the root works", not err and os.path.exists(os.path.join(root, "via_alias.stl")), text[:160])
+alias_out = os.path.join(t, "alias_of_outside")
+os.symlink(outside, alias_out)
+err, text = s.tool("export", {"path": os.path.join(alias_out, "x.stl")})
+check("absolute path through a symlinked alias of another directory is refused", err and not os.path.exists(os.path.join(outside, "x.stl")), text[:160])
 check("no temporary files left", not any(".solida-tmp-" in p for p in tree(root)), str(tree(root)))
 
 # --- 2. Script reads outside the root --------------------------------------------------------

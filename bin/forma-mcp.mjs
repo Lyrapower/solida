@@ -49,10 +49,14 @@ function deepestExisting(p) {
 function resolveOut(p) {
   if (p.includes("\0")) throw new Error(`path '${p}' contains a NUL byte`);
   if (p.split(/[\\/]+/).includes("..")) throw new Error(`path '${p}' contains '..'; outputs must stay inside the server root`);
-  const full = isAbsolute(p) ? resolve(p) : resolve(SANDBOX.root, p);
-  if (!within(full)) throw new Error(`path '${p}' is outside the server root '${SANDBOX.root}'`);
-  const anc = realpathSync(deepestExisting(dirname(full)));
-  if (!within(anc)) throw new Error(`path '${p}' leads outside the server root`);
+  const joined = isAbsolute(p) ? resolve(p) : resolve(SANDBOX.root, p);
+  // Resolve the deepest existing ancestor (following symlinks, so /var and /private/var on macOS
+  // are the same place) and require it inside the root; append the not-yet-existing rest.
+  const parent = dirname(joined);
+  const anc = deepestExisting(parent);
+  const real = realpathSync(anc);
+  if (!within(real)) throw new Error(`path '${p}' is outside the server root '${SANDBOX.root}'`);
+  const full = join(real, parent.slice(anc.length), basename(joined));
   if (existsSync(full) || (() => { try { lstatSync(full); return true; } catch { return false; } })()) {
     const st = lstatSync(full);
     if (st.isSymbolicLink()) throw new Error(`refusing to write '${p}': it is a symlink`);
