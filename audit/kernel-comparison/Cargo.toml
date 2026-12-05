@@ -1,0 +1,17 @@
+[package]
+name = "boolcmp"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone: not part of the solida workspace.
+[workspace]
+
+[dependencies]
+manifold-rust = "=0.19.6"
+boolmesh = "=0.2.3"
+# meshbool is not on crates.io and its manifest builds only a staticlib. prepare_meshbool.sh
+# clones commit 28d2925 next to this file and switches crate-type to rlib (linkage only; no
+# code is changed).
+meshbool = { path = "meshbool" }
+serde_json = "1"

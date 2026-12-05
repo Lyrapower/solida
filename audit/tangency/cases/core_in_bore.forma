@@ -1,0 +1,2 @@
+# Core added into the exact bore of a tube (same 64 segments)
+p = cyl(2, 2, segs=64) | cut(cyl(1, 3, segs=64)) | add(cyl(1, 2, segs=64))

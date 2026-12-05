@@ -222,6 +222,7 @@ export class FormaEngine {
   constructor(instance: WebAssembly.Instance);
   /** Return the compact language reference or formal GBNF grammar. */
   spec(opts?: EngineSpecOptions): string;
+  buildInfo(): BuildInfo;
   /** Return an on-demand domain spec (`deform|curves|uv|remesh|scene`). */
   specTopic(topic: string): string;
   /** Create a new stateful modeling session. */
@@ -246,3 +247,12 @@ export function drawSvg(code: string, opts?: ExportOptions): Promise<string>;
 export function getSpec(opts?: SpecOptions): Promise<string>;
 /** Return an on-demand domain spec (`deform|curves|uv|remesh|scene`). */
 export function getSpecTopic(topic: string, opts?: TopicOptions): Promise<string>;
+
+/** This build's identity: crate version, source commit, boolean kernel in use. */
+export interface BuildInfo {
+  version: string;
+  commit: string;
+  kernel: "exact" | "legacy";
+  kernel_impl: string;
+}
+export function getBuildInfo(opts?: { wasm?: unknown }): Promise<BuildInfo>;

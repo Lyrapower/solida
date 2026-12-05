@@ -19,6 +19,33 @@ pub mod import;
 pub mod instancing;
 pub mod invariants;
 pub mod math;
+
+/// What this build is: crate version, source commit, boolean kernel in use.
+pub mod build_info {
+    /// Source commit (40 hex digits, "-dirty" appended when built from uncommitted changes),
+    /// recorded at build time, or "unknown".
+    pub const COMMIT: &str = env!("SOLIDA_BUILD_COMMIT");
+    /// Crate version.
+    pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+    /// The boolean kernel this process uses: "exact" (manifold-rust 0.19.6) or "legacy".
+    pub fn kernel() -> &'static str {
+        if crate::boolean::exact_kernel_active() {
+            "exact"
+        } else {
+            "legacy"
+        }
+    }
+
+    /// `{"version":..,"commit":..,"kernel":..,"kernel_impl":..}` as one JSON line.
+    pub fn json() -> String {
+        format!(
+            "{{\"version\":\"{VERSION}\",\"commit\":\"{COMMIT}\",\"kernel\":\"{}\",\"kernel_impl\":\"{}\"}}",
+            kernel(),
+            if kernel() == "exact" { "manifold-rust 0.19.6" } else { "forma 0.4.5 tolerance kernel" }
+        )
+    }
+}
 pub mod mesh;
 pub mod ops;
 pub mod primitives;

@@ -1,0 +1,76 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Solida | Boolean truth table</title><style>:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#111a21;color:#e4edf0}main{max-width:1120px;margin:auto;padding:clamp(16px,4vw,48px)}h1{font-size:clamp(2rem,6vw,4rem);line-height:1;margin:.3em 0}h2{margin:.2em 0 .4em}p{line-height:1.55}small{color:#a8b8c1}.verdict{display:inline-block;font-weight:700;letter-spacing:.04em;padding:6px 12px;border-radius:8px;border:1px solid currentColor}.cards{display:flex;gap:10px;flex-wrap:wrap;margin:22px 0}.cards div,details{background:#1d2a34;border:1px solid #344757;border-radius:10px;padding:12px}code{overflow-wrap:anywhere}.hero{border-left:4px solid #f6ad7c;padding:0 16px;margin:22px 0}.hero.clean{border-color:#a8e5b7}.table{overflow:auto}table{width:100%;text-align:left;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:.92rem}td,th{padding:8px 10px;border-bottom:1px solid #344757;white-space:nowrap}td.state{white-space:normal;min-width:9.5em}td.num,th.num{text-align:right}.good{color:#a8e5b7}.bad{color:#ffb5a6}.skip{color:#e6cf8b}summary{cursor:pointer}details{margin:10px 0}</style><main>
+<small>ASSURANCE / IMPORTED OBSERVATIONS</small><h1>Boolean truth table</h1>
+<p>Exact analytic cube volumes, compared with the archived candidate output. The engine was not rerun here. This gate is not a general B-rep certificate.</p>
+<p><span class="verdict bad">GATE FAIL</span></p>
+<div class="cards"><div><small>Empty Rejected</small><br><strong class="skip">12</strong></div><div><small>Nonempty Rejected</small><br><strong class="bad">2</strong></div><div><small>Pass</small><br><strong class="good">40</strong></div><div><small>Wrong Volume Success</small><br><strong class="bad">9</strong></div><div><small>Identity Fail</small><br><strong class="bad">2</strong></div><div><small>Identity Pass</small><br><strong class="good">15</strong></div><div><small>Identity Unobservable</small><br><strong class="skip">25</strong></div></div>
+<div class="hero"><h2>Largest silent error</h2><p>Half-width <b>1000</b>, offset <b>1.999999</b>, <b>add</b>: expected <b>1.5999996e+10</b>, observed <b>1.599999e+10</b>. The engine returned success. The error is <b>150%</b> of the smallest feature in this configuration and <b>3.75e-05%</b> of the expected volume. A successful return can still be geometrically wrong.</p></div>
+<details open><summary>Cube half-width 0.001</summary><div class="table"><table><thead><tr><th scope="col">Offset / half-width</th><th scope="col">Operation</th><th scope="col" class="num">Expected</th><th scope="col" class="num">Observed</th><th scope="col" class="num">Error / smallest feature</th><th scope="col">Result</th></tr></thead><tbody>
+<tr><td>0</td><td>add</td><td class="num">8e-09</td><td class="num">8e-09</td><td class="num">2.5e-14%</td><td class="state good">PASS</td></tr>
+<tr><td>0</td><td>cut</td><td class="num">0</td><td class="num">0</td><td class="num">0%</td><td class="state skip">EMPTY REJECTED</td></tr>
+<tr><td>0</td><td>intersect</td><td class="num">8e-09</td><td class="num">8e-09</td><td class="num">2.5e-14%</td><td class="state good">PASS</td></tr>
+<tr><td>0.5</td><td>add</td><td class="num">1e-08</td><td class="num">1e-08</td><td class="num">5e-14%</td><td class="state good">PASS</td></tr>
+<tr><td>0.5</td><td>cut</td><td class="num">2e-09</td><td class="num">2e-09</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>0.5</td><td>intersect</td><td class="num">6e-09</td><td class="num">6e-09</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>1</td><td>add</td><td class="num">1.2e-08</td><td class="num">1.2e-08</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>1</td><td>cut</td><td class="num">4e-09</td><td class="num">4e-09</td><td class="num">1.5e-14%</td><td class="state good">PASS</td></tr>
+<tr><td>1</td><td>intersect</td><td class="num">4e-09</td><td class="num">4e-09</td><td class="num">5e-14%</td><td class="state good">PASS</td></tr>
+<tr><td>1.999999</td><td>add</td><td class="num">1.5999996e-08</td><td class="num">1.5999994e-08</td><td class="num">50%</td><td class="state bad">WRONG VOLUME SUCCESS</td></tr>
+<tr><td>1.999999</td><td>cut</td><td class="num">7.999996e-09</td><td class="num">7.999994667e-09</td><td class="num">33.33%</td><td class="state bad">WRONG VOLUME SUCCESS</td></tr>
+<tr><td>1.999999</td><td>intersect</td><td class="num">4e-15</td><td class="num">0</td><td class="num">100%</td><td class="state bad">NONEMPTY REJECTED</td></tr>
+<tr><td>2</td><td>add</td><td class="num">1.6e-08</td><td class="num">1.6e-08</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>2</td><td>cut</td><td class="num">8e-09</td><td class="num">8e-09</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>2</td><td>intersect</td><td class="num">0</td><td class="num">0</td><td class="num">0%</td><td class="state skip">EMPTY REJECTED</td></tr>
+<tr><td>2.000001</td><td>add</td><td class="num">1.6e-08</td><td class="num">1.599907844e-08</td><td class="num">0.01152%</td><td class="state bad">WRONG VOLUME SUCCESS</td></tr>
+<tr><td>2.000001</td><td>cut</td><td class="num">8e-09</td><td class="num">8e-09</td><td class="num">2.5e-14%</td><td class="state good">PASS</td></tr>
+<tr><td>2.000001</td><td>intersect</td><td class="num">0</td><td class="num">0</td><td class="num">0%</td><td class="state skip">EMPTY REJECTED</td></tr>
+<tr><td>3</td><td>add</td><td class="num">1.6e-08</td><td class="num">1.6e-08</td><td class="num">7.5e-14%</td><td class="state good">PASS</td></tr>
+<tr><td>3</td><td>cut</td><td class="num">8e-09</td><td class="num">8e-09</td><td class="num">2.5e-14%</td><td class="state good">PASS</td></tr>
+<tr><td>3</td><td>intersect</td><td class="num">0</td><td class="num">0</td><td class="num">0%</td><td class="state skip">EMPTY REJECTED</td></tr>
+</tbody></table></div></details>
+<details open><summary>Cube half-width 1</summary><div class="table"><table><thead><tr><th scope="col">Offset / half-width</th><th scope="col">Operation</th><th scope="col" class="num">Expected</th><th scope="col" class="num">Observed</th><th scope="col" class="num">Error / smallest feature</th><th scope="col">Result</th></tr></thead><tbody>
+<tr><td>0</td><td>add</td><td class="num">8</td><td class="num">8</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>0</td><td>cut</td><td class="num">0</td><td class="num">0</td><td class="num">0%</td><td class="state skip">EMPTY REJECTED</td></tr>
+<tr><td>0</td><td>intersect</td><td class="num">8</td><td class="num">8</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>0.5</td><td>add</td><td class="num">10</td><td class="num">10</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>0.5</td><td>cut</td><td class="num">2</td><td class="num">2</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>0.5</td><td>intersect</td><td class="num">6</td><td class="num">6</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>1</td><td>add</td><td class="num">12</td><td class="num">12</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>1</td><td>cut</td><td class="num">4</td><td class="num">4</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>1</td><td>intersect</td><td class="num">4</td><td class="num">4</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>1.999999</td><td>add</td><td class="num">15.999996</td><td class="num">15.999994</td><td class="num">50%</td><td class="state bad">WRONG VOLUME SUCCESS</td></tr>
+<tr><td>1.999999</td><td>cut</td><td class="num">7.999996</td><td class="num">7.999993333</td><td class="num">66.67%</td><td class="state bad">WRONG VOLUME SUCCESS</td></tr>
+<tr><td>1.999999</td><td>intersect</td><td class="num">4e-06</td><td class="num">1.999999333e-06</td><td class="num">50%</td><td class="state bad">WRONG VOLUME SUCCESS</td></tr>
+<tr><td>2</td><td>add</td><td class="num">16</td><td class="num">16</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>2</td><td>cut</td><td class="num">8</td><td class="num">8</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>2</td><td>intersect</td><td class="num">0</td><td class="num">0</td><td class="num">0%</td><td class="state skip">EMPTY REJECTED</td></tr>
+<tr><td>2.000001</td><td>add</td><td class="num">16</td><td class="num">16</td><td class="num">2.5e-14%</td><td class="state good">PASS</td></tr>
+<tr><td>2.000001</td><td>cut</td><td class="num">8</td><td class="num">8</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>2.000001</td><td>intersect</td><td class="num">0</td><td class="num">0</td><td class="num">0%</td><td class="state skip">EMPTY REJECTED</td></tr>
+<tr><td>3</td><td>add</td><td class="num">16</td><td class="num">16</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>3</td><td>cut</td><td class="num">8</td><td class="num">8</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>3</td><td>intersect</td><td class="num">0</td><td class="num">0</td><td class="num">0%</td><td class="state skip">EMPTY REJECTED</td></tr>
+</tbody></table></div></details>
+<details open><summary>Cube half-width 1000</summary><div class="table"><table><thead><tr><th scope="col">Offset / half-width</th><th scope="col">Operation</th><th scope="col" class="num">Expected</th><th scope="col" class="num">Observed</th><th scope="col" class="num">Error / smallest feature</th><th scope="col">Result</th></tr></thead><tbody>
+<tr><td>0</td><td>add</td><td class="num">8000000000</td><td class="num">8000000000</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>0</td><td>cut</td><td class="num">0</td><td class="num">0</td><td class="num">0%</td><td class="state skip">EMPTY REJECTED</td></tr>
+<tr><td>0</td><td>intersect</td><td class="num">8000000000</td><td class="num">8000000000</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>0.5</td><td>add</td><td class="num">1e+10</td><td class="num">1e+10</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>0.5</td><td>cut</td><td class="num">2000000000</td><td class="num">2000000000</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>0.5</td><td>intersect</td><td class="num">6000000000</td><td class="num">6000000000</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>1</td><td>add</td><td class="num">1.2e+10</td><td class="num">1.2e+10</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>1</td><td>cut</td><td class="num">4000000000</td><td class="num">4000000000</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>1</td><td>intersect</td><td class="num">4000000000</td><td class="num">4000000000</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>1.999999</td><td>add</td><td class="num">1.5999996e+10</td><td class="num">1.599999e+10</td><td class="num">150%</td><td class="state bad">WRONG VOLUME SUCCESS</td></tr>
+<tr><td>1.999999</td><td>cut</td><td class="num">7999996000</td><td class="num">7999993333</td><td class="num">66.67%</td><td class="state bad">WRONG VOLUME SUCCESS</td></tr>
+<tr><td>1.999999</td><td>intersect</td><td class="num">4000</td><td class="num">0</td><td class="num">100%</td><td class="state bad">NONEMPTY REJECTED</td></tr>
+<tr><td>2</td><td>add</td><td class="num">1.6e+10</td><td class="num">1.6e+10</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>2</td><td>cut</td><td class="num">8000000000</td><td class="num">8000000000</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>2</td><td>intersect</td><td class="num">0</td><td class="num">0</td><td class="num">0%</td><td class="state skip">EMPTY REJECTED</td></tr>
+<tr><td>2.000001</td><td>add</td><td class="num">1.6e+10</td><td class="num">1.599907844e+10</td><td class="num">0.01152%</td><td class="state bad">WRONG VOLUME SUCCESS</td></tr>
+<tr><td>2.000001</td><td>cut</td><td class="num">8000000000</td><td class="num">8000000000</td><td class="num">1.25e-14%</td><td class="state good">PASS</td></tr>
+<tr><td>2.000001</td><td>intersect</td><td class="num">0</td><td class="num">0</td><td class="num">0%</td><td class="state skip">EMPTY REJECTED</td></tr>
+<tr><td>3</td><td>add</td><td class="num">1.6e+10</td><td class="num">1.6e+10</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>3</td><td>cut</td><td class="num">8000000000</td><td class="num">8000000000</td><td class="num">0%</td><td class="state good">PASS</td></tr>
+<tr><td>3</td><td>intersect</td><td class="num">0</td><td class="num">0</td><td class="num">0%</td><td class="state skip">EMPTY REJECTED</td></tr>
+</tbody></table></div></details>
+<p><small>Tolerance: max(1e-13 x half-width^3, 1e-6 x smallest positive feature volume), features = {cube, overlap, cube - overlap}.<br>Input SHA-256: <code>17526fabb7fc344accdfc3080d8a1930a17e560024904867b08be0c3d0a9ecc3</code></small></p></main></html>

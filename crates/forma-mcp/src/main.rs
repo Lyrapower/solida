@@ -6,6 +6,12 @@
 //!   3. `tx`      — Copy-on-write snapshot control (`checkpoint`, `rollback`, `undo`, `reset`)
 //!   4. `export`  — Export `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via Blender bridge), or 4-view `.png`
 
+mod budget;
+mod supervisor;
+
+#[global_allocator]
+static ALLOC: budget::Budget = budget::Budget;
+
 use forma_core::{Scene, SceneError};
 use forma_lang::{eval_script, spec_topic, Dialect, SPEC_PIPE};
 use serde_json::{json, Value};
@@ -18,6 +24,9 @@ struct ToolCallResult {
     is_error: bool,
     text: String,
     png_blocks: Vec<Vec<u8>>,
+    /// How to redo this call's effect on the scene in a fresh worker (no file output), if it
+    /// had one. Kept by the supervisor; never sent to the client.
+    replay: Option<Value>,
 }
 
 impl ToolCallResult {
@@ -26,6 +35,7 @@ impl ToolCallResult {
             is_error: false,
             text: text.into(),
             png_blocks: Vec::new(),
+            replay: None,
         }
     }
 
@@ -34,6 +44,7 @@ impl ToolCallResult {
             is_error: false,
             text: text.into(),
             png_blocks,
+            replay: None,
         }
     }
 
@@ -42,7 +53,13 @@ impl ToolCallResult {
             is_error: true,
             text: text.into(),
             png_blocks: Vec::new(),
+            replay: None,
         }
+    }
+
+    fn with_replay(mut self, op: Value) -> Self {
+        self.replay = Some(op);
+        self
     }
 }
 
@@ -198,18 +215,159 @@ fn collect_export_paths(args: &Value) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
+/// Where the server may read and write files. In normal operation `root` is the canonical server
+/// root (`--root DIR`, `FORMA_MCP_ROOT`, or the working directory at start-up): every export path
+/// and every script `load()` must resolve inside it, through no symlink that leaves it, and no
+/// export may write through a symlink. `root: None` (unit tests only) means unconfined.
+#[derive(Clone, Debug)]
+struct Sandbox {
+    root: Option<PathBuf>,
+    allow_import: bool,
+}
+
+impl Sandbox {
+    #[cfg(test)]
+    fn unconfined() -> Self {
+        Sandbox { root: None, allow_import: true }
+    }
+
+    fn new_scene(&self) -> Scene {
+        let mut s = Scene::new();
+        s.allow_fs_import = self.allow_import;
+        s.fs_import_root = self.root.clone();
+        s
+    }
+
+    /// Resolve an export path inside the root. Checked before anything is written: no `..`, no
+    /// absolute path outside the root, no existing ancestor that resolves outside it (symlinked
+    /// directory), no symlink or directory at the final name.
+    fn resolve(&self, p: &str) -> Result<PathBuf, String> {
+        if p.contains('\0') {
+            return Err(format!("ERR: path '{}' contains a NUL byte", p.escape_debug()));
+        }
+        let given = Path::new(p);
+        let Some(root) = &self.root else {
+            return Ok(given.to_path_buf());
+        };
+        if given.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
+            return Err(format!("ERR: path '{p}' contains '..'; outputs must stay inside the server root"));
+        }
+        let joined = if given.is_absolute() { given.to_path_buf() } else { root.join(given) };
+        let Some(name) = joined.file_name().map(|n| n.to_os_string()) else {
+            return Err(format!("ERR: path '{p}' names no file"));
+        };
+        // Resolve the deepest existing ancestor (following symlinks, so /var and /private/var
+        // on macOS are the same place) and require it inside the root; the not-yet-existing rest
+        // of the path is appended to that canonical prefix.
+        let parent = joined.parent().map(Path::to_path_buf).unwrap_or_else(|| root.clone());
+        let mut anc = parent;
+        let mut rest: Vec<std::ffi::OsString> = Vec::new();
+        while !anc.exists() {
+            match (anc.file_name().map(|n| n.to_os_string()), anc.parent()) {
+                (Some(n), Some(up)) => {
+                    rest.push(n);
+                    anc = up.to_path_buf();
+                }
+                _ => break,
+            }
+        }
+        let canon = std::fs::canonicalize(&anc).map_err(|e| format!("ERR: cannot resolve '{}': {e}", anc.display()))?;
+        if !canon.starts_with(root) {
+            return Err(format!("ERR: path '{p}' is outside the server root '{}'", root.display()));
+        }
+        let mut full = canon;
+        for n in rest.into_iter().rev() {
+            full.push(n);
+        }
+        full.push(name);
+        if let Ok(meta) = std::fs::symlink_metadata(&full) {
+            if meta.file_type().is_symlink() {
+                return Err(format!("ERR: refusing to write '{p}': it is a symlink"));
+            }
+            if meta.is_dir() {
+                return Err(format!("ERR: refusing to write '{p}': it is a directory"));
+            }
+        }
+        Ok(full)
+    }
+
+    /// Create the missing parent directories of an already resolved path, then check again that
+    /// the parent resolves inside the root.
+    fn prepare_parent(&self, path: &Path) -> Result<(), String> {
+        if let Some(parent) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+            std::fs::create_dir_all(parent).map_err(|e| format!("ERR: {e}"))?;
+            if let Some(root) = &self.root {
+                let canon = std::fs::canonicalize(parent).map_err(|e| format!("ERR: {e}"))?;
+                if !canon.starts_with(root) {
+                    return Err(format!("ERR: '{}' resolves outside the server root", parent.display()));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Largest accepted render size (pixels per side).
+const MAX_RENDER_SIZE: u64 = 4096;
+
+fn render_size(args: &Value) -> Result<usize, String> {
+    match args.get("size") {
+        None | Some(Value::Null) => Ok(512),
+        Some(v) => match v.as_u64() {
+            Some(n) if (16..=MAX_RENDER_SIZE).contains(&n) => Ok(n as usize),
+            _ => Err(format!("ERR: 'size' must be an integer from 16 to {MAX_RENDER_SIZE}")),
+        },
+    }
+}
+
+/// Write one output: render or export to a temporary file next to the target, then rename it over
+/// the target. A rename replaces a name; it never writes through a symlink, and a failed export
+/// leaves no partial file behind.
+#[expect(clippy::too_many_arguments, reason = "one call site per tool; the options are plain values")]
 fn export_single_path(
+    sb: &Sandbox,
     scene: &mut Scene,
     p: &str,
+    target: &Path,
     part: Option<&str>,
     is_scene: bool,
     size: usize,
     view: &str,
 ) -> Result<(String, Option<Vec<u8>>), String> {
-    let path = PathBuf::from(p);
-    if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent).map_err(|e| format!("ERR: {e}"))?;
+    sb.prepare_parent(target)?;
+    let ext_of_target = target.extension().and_then(|s| s.to_str()).unwrap_or("").to_string();
+    let tmp = {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let stem = target.file_name().and_then(|s| s.to_str()).unwrap_or("out");
+        let name = format!(".{stem}.solida-tmp-{}-{n}.{ext_of_target}", std::process::id());
+        target.with_file_name(name)
+    };
+    let res = export_to(scene, p, &tmp, part, is_scene, size, view);
+    match res {
+        Ok(ok) => match std::fs::rename(&tmp, target) {
+            Ok(()) => Ok(ok),
+            Err(e) => {
+                let _ = std::fs::remove_file(&tmp);
+                Err(format!("ERR: cannot move output into place: {e}"))
+            }
+        },
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
     }
+}
+
+fn export_to(
+    scene: &mut Scene,
+    p: &str,
+    path: &Path,
+    part: Option<&str>,
+    is_scene: bool,
+    size: usize,
+    view: &str,
+) -> Result<(String, Option<Vec<u8>>), String> {
     let ext = path
         .extension()
         .and_then(|s| s.to_str())
@@ -222,7 +380,7 @@ fn export_single_path(
             let bytes = scene
                 .render_preview_scene_view_bytes(size, view)
                 .and_then(|bytes| {
-                    std::fs::write(&path, &bytes)
+                    std::fs::write(path, &bytes)
                         .map(|()| bytes)
                         .map_err(|e| SceneError::OpFailed(e.to_string()))
                 })
@@ -237,7 +395,7 @@ fn export_single_path(
         } else if ext == "svg" {
             let t0 = Instant::now();
             scene
-                .export_blueprint_svg_scene(&path)
+                .export_blueprint_svg_scene(path)
                 .map_err(|e| format!("ERR: {e}"))?;
             scene.mark_exported();
             let msg = format!(
@@ -248,7 +406,7 @@ fn export_single_path(
             Ok((msg, None))
         } else {
             let byte_len = scene
-                .export_scene_path(&path)
+                .export_scene_path(path)
                 .map_err(|e| format!("ERR: {e}"))?;
             scene.mark_exported();
             let msg = format!(
@@ -262,7 +420,7 @@ fn export_single_path(
         let bytes = scene
             .render_preview_view_bytes(part, size, view)
             .and_then(|bytes| {
-                std::fs::write(&path, &bytes)
+                std::fs::write(path, &bytes)
                     .map(|()| bytes)
                     .map_err(|e| SceneError::OpFailed(e.to_string()))
             })
@@ -276,7 +434,7 @@ fn export_single_path(
     } else if ext == "svg" {
         let t0 = Instant::now();
         scene
-            .export_blueprint_svg(&path, part)
+            .export_blueprint_svg(path, part)
             .map_err(|e| format!("ERR: {e}"))?;
         scene.mark_exported();
         let msg = format!(
@@ -285,7 +443,7 @@ fn export_single_path(
         );
         Ok((msg, None))
     } else {
-        let inv = scene.export(&path, part).map_err(|e| format!("ERR: {e}"))?;
+        let inv = scene.export(path, part).map_err(|e| format!("ERR: {e}"))?;
         scene.mark_exported();
         let msg = format!(
             "OK exported '{p}' V={} F={} WT={} NM={} vol={:.3}",
@@ -313,7 +471,12 @@ fn multi_part_single_export_note(scene: &Scene, part: Option<&str>, is_scene: bo
     ))
 }
 
+#[cfg(test)]
 fn handle_tool_call(scene: &mut Scene, name: &str, args: &Value) -> ToolCallResult {
+    handle_tool_call_in(&Sandbox::unconfined(), scene, name, args)
+}
+
+fn handle_tool_call_in(sb: &Sandbox, scene: &mut Scene, name: &str, args: &Value) -> ToolCallResult {
     match name {
         "eval" => {
             let Some(code) = args.get("code").and_then(|v| v.as_str()) else {
@@ -323,54 +486,68 @@ fn handle_tool_call(scene: &mut Scene, name: &str, args: &Value) -> ToolCallResu
                 Ok(p) => p,
                 Err(e) => return ToolCallResult::err(e),
             };
-            scene.strict_manifold = args.get("strict").and_then(|v| v.as_bool()).unwrap_or(true);
-            let obs = match eval_script(scene, Dialect::Pipe, code) {
-                Ok(obs) => obs,
-                Err(e) => return ToolCallResult::err(format!("ERR: {e}")),
+            // Every output path (and the render size) is checked before the script runs, so a
+            // bad path leaves neither files nor a changed scene behind.
+            let targets: Vec<PathBuf> = match out_paths.iter().map(|p| sb.resolve(p)).collect() {
+                Ok(t) => t,
+                Err(e) => return ToolCallResult::err(e),
             };
-            let mut lines = vec![obs.text];
-            if let Some(crit) = scene.lint(forma_core::LintOptions::default()).critique_text() {
-                lines.push(crit);
-            }
-            if out_paths.is_empty() {
-                return ToolCallResult::ok(lines.join("\n"));
-            }
-            let part = args
-                .get("part")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let is_scene = args.get("scene").and_then(|v| v.as_bool()).unwrap_or(false);
-            let size = args.get("size").and_then(|v| v.as_u64()).unwrap_or(512) as usize;
-            let view = args
-                .get("view")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("quad");
-            let mut pngs = Vec::new();
-            for p in &out_paths {
-                match export_single_path(scene, p, part, is_scene, size, view) {
-                    Ok((msg, maybe_png)) => {
-                        lines.push(msg);
-                        if let Some(bytes) = maybe_png {
-                            pngs.push(bytes);
+            let size = match render_size(args) {
+                Ok(n) => n,
+                Err(e) => return ToolCallResult::err(e),
+            };
+            let strict = args.get("strict").and_then(|v| v.as_bool()).unwrap_or(true);
+            let replay = json!({ "tool": "eval", "code": code, "strict": strict });
+            scene.strict_manifold = strict;
+            let mut after_eval = || -> ToolCallResult {
+                let obs = match eval_script(scene, Dialect::Pipe, code) {
+                    Ok(obs) => obs,
+                    Err(e) => return ToolCallResult::err(format!("ERR: {e}")),
+                };
+                let mut lines = vec![obs.text];
+                if let Some(crit) = scene.lint(forma_core::LintOptions::default()).critique_text() {
+                    lines.push(crit);
+                }
+                if out_paths.is_empty() {
+                    return ToolCallResult::ok(lines.join("\n"));
+                }
+                let part = args
+                    .get("part")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let is_scene = args.get("scene").and_then(|v| v.as_bool()).unwrap_or(false);
+                let view = args
+                    .get("view")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("quad");
+                let mut pngs = Vec::new();
+                for (p, target) in out_paths.iter().zip(&targets) {
+                    match export_single_path(sb, scene, p, target, part, is_scene, size, view) {
+                        Ok((msg, maybe_png)) => {
+                            lines.push(msg);
+                            if let Some(bytes) = maybe_png {
+                                pngs.push(bytes);
+                            }
+                        }
+                        Err(e) => {
+                            let detail = e.strip_prefix("ERR: ").unwrap_or(&e);
+                            lines.push(format!(
+                                "ERR: export '{p}' failed after eval succeeded (scene at r{}): {detail}",
+                                scene.revision()
+                            ));
+                            return ToolCallResult::err(lines.join("\n"));
                         }
                     }
-                    Err(e) => {
-                        let detail = e.strip_prefix("ERR: ").unwrap_or(&e);
-                        lines.push(format!(
-                            "ERR: export '{p}' failed after eval succeeded (scene at r{}): {detail}",
-                            scene.revision()
-                        ));
-                        return ToolCallResult::err(lines.join("\n"));
-                    }
                 }
-            }
-            if let Some(note) = multi_part_single_export_note(scene, part, is_scene) {
-                lines.push(note);
-            }
-            ToolCallResult::ok_with_pngs(lines.join("\n"), pngs)
+                if let Some(note) = multi_part_single_export_note(scene, part, is_scene) {
+                    lines.push(note);
+                }
+                ToolCallResult::ok_with_pngs(lines.join("\n"), pngs)
+            };
+            after_eval().with_replay(replay)
         }
         "inspect" => {
             if let Some(topic) = args
@@ -434,21 +611,30 @@ fn handle_tool_call(scene: &mut Scene, name: &str, args: &Value) -> ToolCallResu
                     .map(|_| format!("OK undo\n{}", scene.observe(0.0, None).text))
                     .map_err(|e| e.to_string()),
                 "reset" => {
-                    *scene = Scene::new();
+                    *scene = sb.new_scene();
                     Ok("OK scene reset".into())
                 }
                 _ => Err(format!(
                     "unknown tx action '{action}' (valid: checkpoint, rollback, undo, reset)"
                 )),
             };
-            match res {
+            let r = match res {
                 Ok(msg) => ToolCallResult::ok(msg),
                 Err(e) => ToolCallResult::err(format!("ERR: {e}")),
-            }
+            };
+            r.with_replay(json!({ "tool": "tx", "args": args }))
         }
         "export" => {
             let paths = match collect_export_paths(args) {
                 Ok(p) => p,
+                Err(e) => return ToolCallResult::err(e),
+            };
+            let targets: Vec<PathBuf> = match paths.iter().map(|p| sb.resolve(p)).collect() {
+                Ok(t) => t,
+                Err(e) => return ToolCallResult::err(e),
+            };
+            let size = match render_size(args) {
+                Ok(n) => n,
                 Err(e) => return ToolCallResult::err(e),
             };
             let part = args
@@ -457,7 +643,6 @@ fn handle_tool_call(scene: &mut Scene, name: &str, args: &Value) -> ToolCallResu
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
             let is_scene = args.get("scene").and_then(|v| v.as_bool()).unwrap_or(false);
-            let size = args.get("size").and_then(|v| v.as_u64()).unwrap_or(512) as usize;
             let view = args
                 .get("view")
                 .and_then(|v| v.as_str())
@@ -467,8 +652,8 @@ fn handle_tool_call(scene: &mut Scene, name: &str, args: &Value) -> ToolCallResu
 
             let mut messages = Vec::with_capacity(paths.len() + 1);
             let mut pngs = Vec::new();
-            for p in &paths {
-                match export_single_path(scene, p, part, is_scene, size, view) {
+            for (p, target) in paths.iter().zip(&targets) {
+                match export_single_path(sb, scene, p, target, part, is_scene, size, view) {
                     Ok((msg, maybe_png)) => {
                         messages.push(msg);
                         if let Some(bytes) = maybe_png {
@@ -569,20 +754,163 @@ fn write_line(out: &io::Stdout, payload: &Value) -> bool {
     writeln!(lock, "{payload}").is_ok() && lock.flush().is_ok()
 }
 
+/// Largest accepted request line (bytes). Longer lines are skipped with a JSON-RPC error, without
+/// being held in memory.
+const MAX_FRAME: usize = 16 << 20;
+
+enum Frame {
+    Line(String),
+    TooLarge,
+    Eof,
+}
+
+fn read_frame(stdin: &io::Stdin) -> Frame {
+    use std::io::{BufRead, Read};
+    let mut lock = stdin.lock();
+    let mut buf = Vec::new();
+    match (&mut lock).take(MAX_FRAME as u64 + 1).read_until(b'\n', &mut buf) {
+        Ok(0) => return Frame::Eof,
+        Ok(_) => {}
+        Err(_) => return Frame::Eof,
+    }
+    if buf.len() > MAX_FRAME && buf.last() != Some(&b'\n') {
+        // Drain the rest of the oversized line in bounded chunks.
+        loop {
+            let mut sink = Vec::new();
+            match (&mut lock).take(1 << 20).read_until(b'\n', &mut sink) {
+                Ok(0) | Err(_) => return Frame::TooLarge,
+                Ok(_) if sink.last() == Some(&b'\n') => return Frame::TooLarge,
+                Ok(_) => {}
+            }
+        }
+    }
+    match String::from_utf8(buf) {
+        Ok(s) => Frame::Line(s),
+        Err(_) => Frame::Line(String::from("\u{FFFD}")), // invalid UTF-8: answered as a parse error
+    }
+}
+
+fn sandbox_from(args: &[String], env_root: Option<String>) -> Result<Sandbox, String> {
+    let mut root: Option<String> = env_root.filter(|s| !s.trim().is_empty());
+    let mut allow_import = true;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--root" => {
+                root = args.get(i + 1).cloned();
+                i += 1;
+            }
+            s if s.starts_with("--root=") => root = Some(s["--root=".len()..].to_string()),
+            "--no-fs" => allow_import = false,
+            _ => {}
+        }
+        i += 1;
+    }
+    let dir = match root {
+        Some(r) => PathBuf::from(r),
+        None => std::env::current_dir().map_err(|e| format!("cannot read the working directory: {e}"))?,
+    };
+    let canon = std::fs::canonicalize(&dir).map_err(|e| format!("invalid server root '{}': {e}", dir.display()))?;
+    Ok(Sandbox { root: Some(canon), allow_import })
+}
+
+/// `serverInfo` and capabilities. `isolated` says whether tool calls run in a worker process
+/// (stoppable by cancel or budget) or in this process.
+fn initialize_result(isolated: bool) -> Value {
+    json!({
+        "protocolVersion": "2024-11-05",
+        "capabilities": { "tools": {} },
+        "serverInfo": {
+            "name": "forma-mcp",
+            "version": env!("CARGO_PKG_VERSION"),
+            "solida": {
+                "commit": forma_core::build_info::COMMIT,
+                "kernel": forma_core::build_info::kernel(),
+                "isolated_calls": isolated
+            }
+        }
+    })
+}
+
+/// Value of `--name N` or `--name=N`, if given and a non-negative integer.
+fn flag_u64(argv: &[String], name: &str) -> Result<Option<u64>, String> {
+    let mut i = 0;
+    while i < argv.len() {
+        let v = if argv[i] == name {
+            i += 1;
+            argv.get(i).cloned()
+        } else {
+            argv[i].strip_prefix(&format!("{name}=")).map(str::to_string)
+        };
+        if let Some(v) = v {
+            return v.trim().parse::<u64>().map(Some).map_err(|_| format!("{name} needs a whole number, got '{v}'"));
+        }
+        i += 1;
+    }
+    Ok(None)
+}
+
 fn main() {
-    let log_path = parse_log_path_from(std::env::args().skip(1), std::env::var("FORMA_MCP_LOG").ok());
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let log_path = parse_log_path_from(argv.iter(), std::env::var("FORMA_MCP_LOG").ok());
+    let sb = match sandbox_from(&argv, std::env::var("FORMA_MCP_ROOT").ok()) {
+        Ok(sb) => sb,
+        Err(e) => {
+            eprintln!("forma-mcp: {e}");
+            std::process::exit(2);
+        }
+    };
+    let (timeout_ms, mem_mb) = match (flag_u64(&argv, "--call-timeout-ms"), flag_u64(&argv, "--mem-limit-mb")) {
+        (Ok(t), Ok(m)) => (t.unwrap_or(120_000), m.unwrap_or(4096)),
+        (Err(e), _) | (_, Err(e)) => {
+            eprintln!("forma-mcp: {e}");
+            std::process::exit(2);
+        }
+    };
+    // Relative paths in scripts and exports are relative to the root.
+    if let Some(root) = &sb.root {
+        if let Err(e) = std::env::set_current_dir(root) {
+            eprintln!("forma-mcp: cannot enter server root '{}': {e}", root.display());
+            std::process::exit(2);
+        }
+    }
+    if argv.iter().any(|a| a == "--worker") {
+        budget::set_limit(usize::try_from(mem_mb).unwrap_or(usize::MAX).saturating_mul(1 << 20));
+        serve(&sb, log_path.as_deref(), true);
+    } else {
+        let limits = supervisor::Limits {
+            call_timeout: (timeout_ms > 0).then(|| std::time::Duration::from_millis(timeout_ms)),
+            mem_limit_mb: usize::try_from(mem_mb).unwrap_or(usize::MAX),
+        };
+        supervisor::run(&argv, limits, &sb);
+    }
+}
+
+/// The JSON-RPC loop that runs tool calls in this process (the worker).
+fn serve(sb: &Sandbox, log_path: Option<&Path>, worker: bool) {
+    let sb = sb.clone();
+    let log_path = log_path.map(Path::to_path_buf);
     let stdin = io::stdin();
     let stdout = io::stdout();
-    let mut scene = Scene::new();
+    let mut scene = sb.new_scene();
     let mut rec_seq: u64 = 0;
 
     loop {
-        let mut line = String::new();
-        match stdin.read_line(&mut line) {
-            Ok(0) => break,
-            Ok(_) => {}
-            Err(_) => break,
-        }
+        let line = match read_frame(&stdin) {
+            Frame::Eof => break,
+            Frame::Line(l) => l,
+            Frame::TooLarge => {
+                let err = json!({
+                    "jsonrpc": "2.0",
+                    "id": null,
+                    "error": { "code": -32600, "message": format!("request larger than {MAX_FRAME} bytes; skipped") }
+                });
+                if !write_line(&stdout, &err) {
+                    break;
+                }
+                continue;
+            }
+        };
         let trimmed = line.trim();
         if trimmed.is_empty() {
             continue;
@@ -609,15 +937,25 @@ fn main() {
         let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
 
         let resp = match method {
-            "initialize" => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": {
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": { "tools": {} },
-                    "serverInfo": { "name": "forma-mcp", "version": env!("CARGO_PKG_VERSION") }
+            "initialize" => json!({ "jsonrpc": "2.0", "id": id, "result": initialize_result(false) }),
+            // Worker only: rebuild the scene from the supervisor's journal, writing no files.
+            "solida/replay" if worker => {
+                let ops = req.get("params").and_then(|p| p.get("ops")).and_then(Value::as_array).cloned().unwrap_or_default();
+                for op in &ops {
+                    match op.get("tool").and_then(Value::as_str) {
+                        Some("eval") => {
+                            scene.strict_manifold = op.get("strict").and_then(Value::as_bool).unwrap_or(true);
+                            let code = op.get("code").and_then(Value::as_str).unwrap_or("");
+                            let _ = eval_script(&mut scene, Dialect::Pipe, code);
+                        }
+                        Some("tx") => {
+                            let _ = handle_tool_call_in(&sb, &mut scene, "tx", op.get("args").unwrap_or(&Value::Null));
+                        }
+                        _ => {}
+                    }
                 }
-            }),
+                json!({ "jsonrpc": "2.0", "id": id, "result": { "replayed": ops.len(), "rev": scene.revision() } })
+            }
             "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
             "tools/list" => json!({
                 "jsonrpc": "2.0",
@@ -633,7 +971,7 @@ fn main() {
                 // Neither stdin nor stdout lock is held across handle_tool_call (avoids lock-order
                 // deadlock with scoped worker threads in boolean.rs), and panics are isolated.
                 let call_res = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    handle_tool_call(&mut scene, name, &args)
+                    handle_tool_call_in(&sb, &mut scene, name, &args)
                 })) {
                     Ok(res) => res,
                     Err(payload) => {
@@ -656,15 +994,20 @@ fn main() {
                         t0.elapsed().as_secs_f64() * 1000.0,
                     );
                 }
+                let replay = call_res.replay.clone();
                 let (content, is_err) = tool_call_content(call_res);
-                json!({
+                let mut resp = json!({
                     "jsonrpc": "2.0",
                     "id": id,
                     "result": {
                         "content": content,
                         "isError": is_err
                     }
-                })
+                });
+                if worker {
+                    resp["_replay"] = replay.unwrap_or(Value::Null);
+                }
+                resp
             }
             _ => json!({
                 "jsonrpc": "2.0",

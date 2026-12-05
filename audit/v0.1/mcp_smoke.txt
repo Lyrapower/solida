@@ -1,0 +1,6 @@
+PASS initialize
+PASS tools
+PASS fail3 strict ok, vol 12.5
+PASS glb written
+PASS strict refuses empty
+PASS non-strict reports empty

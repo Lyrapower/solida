@@ -27,12 +27,97 @@ jobs:
           cargo test --locked --release
           -p forma-core -p forma-lang -p forma-cli -p forma-mcp -p forma-server
           -- --skip test_10000_fuzzed_modeling_operations_zero_crashes_zero_nans
+      - name: MCP adversarial checks (native, Linux)
+        run: |
+          cargo build --locked --release -p forma-mcp
+          python3 audit/mcp_adversarial.py target/release/forma-mcp
+
+  macos-tests:
+    name: Rust tests (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Build the branch head itself (not GitHub's PR merge commit), so the commit the
+          # binaries report is the one that was tested.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Run Rust workspace test suite
+        run: >
+          cargo test --locked --release
+          -p forma-core -p forma-lang -p forma-cli -p forma-mcp -p forma-server
+          -- --skip test_10000_fuzzed_modeling_operations_zero_crashes_zero_nans
+      - name: Build release binaries, check their identity, run the MCP smoke test
+        run: |
+          set -euo pipefail
+          cargo build --locked --release -p forma-cli -p forma-mcp
+          target/release/forma version --json | tee BUILD_INFO.json
+          python3 audit/mcp_smoke.py target/release/forma-mcp --expect-commit ${{ github.event.pull_request.head.sha || github.sha }}
+          python3 audit/mcp_adversarial.py target/release/forma-mcp
+          shasum -a 256 target/release/forma target/release/forma-mcp | tee SHA256SUMS
+      - name: Fault injection for the exporter and the local acceptance script (macOS /bin/bash)
+        env:
+          ACCEPT_BASH: /bin/bash
+        run: |
+          /bin/bash --version | head -1
+          python3 -m unittest audit/test_export_observations.py scripts/test_local_acceptance.py -v
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solida-macos-${{ runner.arch }}
+          path: |
+            target/release/forma
+            target/release/forma-mcp
+            SHA256SUMS
+            BUILD_INFO.json
+
+  truth-table-gate:
+    name: Boolean truth table (Astra v3 gate)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Build the branch head itself (not GitHub's PR merge commit), so the commit the
+          # binaries report is the one that was tested.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Gate self-tests and exporter fault injection
+        run: |
+          python3 -B -m unittest discover -s audit/truth-table-v3 -v
+          python3 -m unittest audit/test_export_observations.py -v
+      - name: Build the native CLI
+        run: cargo build --locked --release -p forma-cli
+      - name: Tangency cases (exact kernel must pass; legacy shown for comparison)
+        run: |
+          cd audit/tangency
+          python3 -B -m unittest -v
+          python3 -B run_cases.py ../../target/release/forma --json tangency-results.json
+      - name: Export the 63-case matrix (kernel level) and enforce the gate
+        run: |
+          python3 -I audit/export_observations.py target/release/forma kernel obs-kernel.json
+          python3 -I -B audit/truth-table-v3/box_gate.py obs-kernel.json --report ev-kernel.json --html tt-kernel.html --enforce
+      - name: Strict-mode matrix (empty results are refused by design; report only)
+        run: |
+          python3 -I audit/export_observations.py target/release/forma strict obs-strict.json
+          python3 -I -B audit/truth-table-v3/box_gate.py obs-strict.json --report ev-strict.json --html tt-strict.html || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: truth-table
+          path: |
+            obs-*.json
+            ev-*.json
+            tt-*.html
 
   wasm-npm-smoke:
     name: WASM & npm smoke
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Build the branch head itself (not GitHub's PR merge commit), so the commit the
+          # binaries report is the one that was tested.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -44,6 +129,25 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y binaryen
       - name: Build WASM and run npm smoke tests
         run: npm run build:wasm && npm test
+      - name: WASM entry point on its own - identity, 63-case matrix, gate
+        run: |
+          set -euo pipefail
+          sha256sum wasm/forma.wasm | tee WASM_SHA256
+          node --input-type=module -e "import {getBuildInfo} from './lib/index.mjs'; console.log(JSON.stringify(await getBuildInfo()))" | tee WASM_BUILD_INFO.json
+          node audit/export_observations_wasm.mjs kernel obs-wasm-kernel.json --expect-commit ${{ github.event.pull_request.head.sha || github.sha }}
+          python3 audit/mcp_smoke.py bin/forma-mcp.mjs --expect-commit ${{ github.event.pull_request.head.sha || github.sha }}
+          python3 audit/mcp_adversarial.py bin/forma-mcp.mjs
+          python3 -I -B audit/truth-table-v3/box_gate.py obs-wasm-kernel.json --report ev-wasm-kernel.json --html tt-wasm-kernel.html --enforce
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forma-wasm
+          path: |
+            wasm/forma.wasm
+            WASM_SHA256
+            WASM_BUILD_INFO.json
+            obs-wasm-kernel.json*
+            ev-wasm-kernel.json
+            tt-wasm-kernel.html
 
   local-path-guard:
     name: Local path guard

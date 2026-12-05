@@ -140,6 +140,13 @@ pub extern "C" fn forma_spec(dialect: u32, gbnf: u32) -> u32 {
     STATE.with(|st| st.borrow_mut().set_ok_str(text))
 }
 
+/// Return this build's identity as JSON: crate version, source commit, boolean kernel.
+#[no_mangle]
+pub extern "C" fn forma_build_info() -> u32 {
+    let text = forma_core::build_info::json();
+    STATE.with(|st| st.borrow_mut().set_ok_str(&text))
+}
+
 /// Return progressive on-demand domain spec for `topic` (`deform|curves|uv|remesh|scene`).
 ///
 /// # Safety

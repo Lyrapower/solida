@@ -37,12 +37,20 @@ pub fn eval_script(scene: &mut Scene, dialect: Dialect, src: &str) -> Result<Obs
     let tx = scene.begin_transaction();
     scene.take_notes();
     scene.take_warnings();
+    let _ = forma_core::boolean::take_weld_report();
     let res = match dialect {
         Dialect::Pipe => pipeline::eval_pipe(scene, src),
         Dialect::Compact => compact::eval_compact(scene, src),
     };
     match res {
         Ok(()) => {
+            let weld = forma_core::boolean::take_weld_report();
+            if weld.moved > 0 {
+                scene.push_warning(format!(
+                    "boolean weld moved {} tool coordinate(s) onto the part's, by at most {:.1e} (weld distance max(1e-12 x size, 4 ulp))",
+                    weld.moved, weld.max_shift
+                ));
+            }
             scene.commit_transaction(tx);
             #[cfg(not(target_arch = "wasm32"))]
             let ms = t0.elapsed().as_secs_f64() * 1000.0;
