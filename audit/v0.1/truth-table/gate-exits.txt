@@ -1,0 +1,4 @@
+obs-exact-kernel.json enforce_exit=0
+obs-exact-strict.json enforce_exit=3
+obs-legacy-kernel.json enforce_exit=3
+obs-legacy-strict.json enforce_exit=3

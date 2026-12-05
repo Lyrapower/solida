@@ -1,0 +1,16 @@
+{
+  "source_commit": "a737cdebc7b2fc81631895d4687a2cfccd4259af",
+  "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+  "cargo": "cargo 1.97.0 (c980f4866 2026-06-30)",
+  "target": "x86_64-unknown-linux-gnu",
+  "profile": "release (cargo build --locked --release)",
+  "os": "Linux-6.18.44-fc-v1252-x86_64-with-glibc2.39",
+  "forma_sha256": "e93fe21f8328c97575b3d6557feb6d43df345dce5c9e3e679740f28a6a8177ae",
+  "forma_mcp_sha256": "3d8fe0ec4d38722b2e0c27f623e9c970e361f9fea5539bb85eb316332c04af91",
+  "manifold_rust": "0.19.6 (crates.io, pinned =0.19.6)",
+  "not_built": [
+    "wasm32-unknown-unknown (rustup target install fails in this sandbox)",
+    "macOS (no macOS host here; CI job added)"
+  ],
+  "note": "wasm/forma.wasm in the repo is still upstream 0.4.5's legacy-kernel build (sha256 f95ace5d...); it was not rebuilt."
+}

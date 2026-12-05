@@ -40,6 +40,18 @@ jobs:
           cargo test --locked --release
           -p forma-core -p forma-lang -p forma-cli -p forma-mcp -p forma-server
           -- --skip test_10000_fuzzed_modeling_operations_zero_crashes_zero_nans
+      - name: Build release binaries and run the MCP smoke test
+        run: |
+          cargo build --locked --release -p forma-cli -p forma-mcp
+          python3 audit/mcp_smoke.py target/release/forma-mcp
+          shasum -a 256 target/release/forma target/release/forma-mcp | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: solida-macos-${{ runner.arch }}
+          path: |
+            target/release/forma
+            target/release/forma-mcp
+            SHA256SUMS
 
   truth-table-gate:
     name: Boolean truth table (Astra v3 gate)
@@ -84,6 +96,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y binaryen
       - name: Build WASM and run npm smoke tests
         run: npm run build:wasm && npm test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: forma-wasm
+          path: wasm/forma.wasm
 
   local-path-guard:
     name: Local path guard

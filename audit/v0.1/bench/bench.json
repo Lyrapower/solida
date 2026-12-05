@@ -1,0 +1,522 @@
+[
+ {
+  "file": "flange.forma",
+  "legacy": {
+   "ms": 10.678407000341394,
+   "ok": true,
+   "err": "",
+   "vol": 2.575711,
+   "faces": 676,
+   "wt": true
+  },
+  "exact": {
+   "ms": 9.13619299990387,
+   "ok": true,
+   "err": "",
+   "vol": 2.575711,
+   "faces": 672,
+   "wt": true
+  },
+  "ratio": 0.86
+ },
+ {
+  "file": "mast1.forma",
+  "legacy": {
+   "ms": 15.219749000607408,
+   "ok": true,
+   "err": "",
+   "vol": 58.740572,
+   "faces": 358,
+   "wt": true
+  },
+  "exact": {
+   "ms": 16.550735000237182,
+   "ok": true,
+   "err": "",
+   "vol": 58.740571,
+   "faces": 412,
+   "wt": true
+  },
+  "ratio": 1.09
+ },
+ {
+  "file": "mast3.forma",
+  "legacy": {
+   "ms": 47.76812899945071,
+   "ok": true,
+   "err": "",
+   "vol": 174.051898,
+   "faces": 866,
+   "wt": true
+  },
+  "exact": {
+   "ms": 76.20922400019481,
+   "ok": true,
+   "err": "",
+   "vol": 174.051896,
+   "faces": 982,
+   "wt": true
+  },
+  "ratio": 1.6
+ },
+ {
+  "file": "mast6.forma",
+  "legacy": {
+   "ms": 134.06781800040335,
+   "ok": true,
+   "err": "",
+   "vol": 347.018886,
+   "faces": 1638,
+   "wt": true
+  },
+  "exact": {
+   "ms": 250.8011110003281,
+   "ok": true,
+   "err": "",
+   "vol": 347.018884,
+   "faces": 1906,
+   "wt": true
+  },
+  "ratio": 1.87
+ },
+ {
+  "file": "box_meters.forma",
+  "legacy": {
+   "ms": 1.8381680001766654,
+   "ok": true,
+   "err": "",
+   "vol": 2.4e-05,
+   "faces": 6,
+   "wt": true
+  },
+  "exact": {
+   "ms": 1.7307069992966717,
+   "ok": true,
+   "err": "",
+   "vol": 2.4e-05,
+   "faces": 6,
+   "wt": true
+  },
+  "ratio": 0.94
+ },
+ {
+  "file": "box_mm.forma",
+  "legacy": {
+   "ms": 1.5754050000396091,
+   "ok": true,
+   "err": "",
+   "vol": 24000.0,
+   "faces": 6,
+   "wt": true
+  },
+  "exact": {
+   "ms": 1.6489310000906698,
+   "ok": true,
+   "err": "",
+   "vol": 24000.0,
+   "faces": 6,
+   "wt": true
+  },
+  "ratio": 1.05
+ },
+ {
+  "file": "bridge_vs_cantilever.forma",
+  "legacy": {
+   "ms": 1.8555910000941367,
+   "ok": true,
+   "err": "",
+   "vol": 1.3e-05,
+   "faces": 36,
+   "wt": true
+  },
+  "exact": {
+   "ms": 2.1069579997856636,
+   "ok": true,
+   "err": "",
+   "vol": 1.3e-05,
+   "faces": 40,
+   "wt": true
+  },
+  "ratio": 1.14
+ },
+ {
+  "file": "floating_island.forma",
+  "legacy": {
+   "ms": 1.5644390005036257,
+   "ok": true,
+   "err": "",
+   "vol": 1.7e-05,
+   "faces": 12,
+   "wt": true
+  },
+  "exact": {
+   "ms": 1.7447480004193494,
+   "ok": true,
+   "err": "",
+   "vol": 1.7e-05,
+   "faces": 24,
+   "wt": true
+  },
+  "ratio": 1.12
+ },
+ {
+  "file": "functional_bracket.forma",
+  "legacy": {
+   "ms": 10.941083999568946,
+   "ok": true,
+   "err": "",
+   "vol": 2.6e-05,
+   "faces": 736,
+   "wt": true
+  },
+  "exact": {
+   "ms": 10.201430000051914,
+   "ok": true,
+   "err": "",
+   "vol": 2.6e-05,
+   "faces": 728,
+   "wt": true
+  },
+  "ratio": 0.93
+ },
+ {
+  "file": "h2d_dual_span.forma",
+  "legacy": {
+   "ms": 1.7226780000783037,
+   "ok": true,
+   "err": "",
+   "vol": 0.000256,
+   "faces": 6,
+   "wt": true
+  },
+  "exact": {
+   "ms": 1.7004130004352191,
+   "ok": true,
+   "err": "",
+   "vol": 0.000256,
+   "faces": 6,
+   "wt": true
+  },
+  "ratio": 0.99
+ },
+ {
+  "file": "high_poly.forma",
+  "legacy": {
+   "ms": 24.776588999884552,
+   "ok": true,
+   "err": "",
+   "vol": 5.6e-05,
+   "faces": 8192,
+   "wt": true
+  },
+  "exact": {
+   "ms": 23.990589000277396,
+   "ok": true,
+   "err": "",
+   "vol": 5.6e-05,
+   "faces": 8192,
+   "wt": true
+  },
+  "ratio": 0.97
+ },
+ {
+  "file": "hollow_closed.forma",
+  "legacy": {
+   "ms": 1.7229160002898425,
+   "ok": true,
+   "err": "",
+   "vol": 2.5e-05,
+   "faces": 24,
+   "wt": true
+  },
+  "exact": {
+   "ms": 1.74578600035602,
+   "ok": true,
+   "err": "",
+   "vol": 2.5e-05,
+   "faces": 24,
+   "wt": true
+  },
+  "ratio": 1.01
+ },
+ {
+  "file": "hollow_drained.forma",
+  "legacy": {
+   "ms": 5.072846000075515,
+   "ok": true,
+   "err": "",
+   "vol": 2.5e-05,
+   "faces": 288,
+   "wt": true
+  },
+  "exact": {
+   "ms": 4.930119000164268,
+   "ok": true,
+   "err": "",
+   "vol": 2.5e-05,
+   "faces": 288,
+   "wt": true
+  },
+  "ratio": 0.97
+ },
+ {
+  "file": "invalid_syntax.forma",
+  "legacy": {
+   "ms": 1.4486329991996172,
+   "ok": false,
+   "err": "line 2: expected ')', got end of input",
+   "vol": 0,
+   "faces": 0,
+   "wt": null
+  },
+  "exact": {
+   "ms": 1.4964330002840143,
+   "ok": false,
+   "err": "line 2: expected ')', got end of input",
+   "vol": 0,
+   "faces": 0,
+   "wt": null
+  },
+  "ratio": 1.03
+ },
+ {
+  "file": "multi_color_ams.forma",
+  "legacy": {
+   "ms": 1.9951109998146421,
+   "ok": true,
+   "err": "",
+   "vol": 1.4e-05,
+   "faces": 60,
+   "wt": true
+  },
+  "exact": {
+   "ms": 2.0378290000735433,
+   "ok": true,
+   "err": "",
+   "vol": 1.4e-05,
+   "faces": 44,
+   "wt": true
+  },
+  "ratio": 1.02
+ },
+ {
+  "file": "multi_color_enclosure.forma",
+  "legacy": {
+   "ms": 2.2494160002679564,
+   "ok": true,
+   "err": "",
+   "vol": 4.7e-05,
+   "faces": 106,
+   "wt": true
+  },
+  "exact": {
+   "ms": 2.4023119995035813,
+   "ok": true,
+   "err": "",
+   "vol": 4.7e-05,
+   "faces": 106,
+   "wt": true
+  },
+  "ratio": 1.07
+ },
+ {
+  "file": "multi_part_clear.forma",
+  "legacy": {
+   "ms": 1.5548349992968724,
+   "ok": true,
+   "err": "",
+   "vol": 3.6e-05,
+   "faces": 12,
+   "wt": true
+  },
+  "exact": {
+   "ms": 1.5952809999362216,
+   "ok": true,
+   "err": "",
+   "vol": 3.6e-05,
+   "faces": 12,
+   "wt": true
+  },
+  "ratio": 1.03
+ },
+ {
+  "file": "multi_part_collision.forma",
+  "legacy": {
+   "ms": 1.603057000465924,
+   "ok": true,
+   "err": "",
+   "vol": 3.6e-05,
+   "faces": 12,
+   "wt": true
+  },
+  "exact": {
+   "ms": 1.5975360001903027,
+   "ok": true,
+   "err": "",
+   "vol": 3.6e-05,
+   "faces": 12,
+   "wt": true
+  },
+  "ratio": 1.0
+ },
+ {
+  "file": "overhang_cone.forma",
+  "legacy": {
+   "ms": 1.6459939997730544,
+   "ok": true,
+   "err": "",
+   "vol": 4.4e-05,
+   "faces": 34,
+   "wt": true
+  },
+  "exact": {
+   "ms": 1.762744999723509,
+   "ok": true,
+   "err": "",
+   "vol": 4.4e-05,
+   "faces": 34,
+   "wt": true
+  },
+  "ratio": 1.07
+ },
+ {
+  "file": "oversized_part.forma",
+  "legacy": {
+   "ms": 1.5109019996089046,
+   "ok": true,
+   "err": "",
+   "vol": 0.064,
+   "faces": 6,
+   "wt": true
+  },
+  "exact": {
+   "ms": 1.6005959996618913,
+   "ok": true,
+   "err": "",
+   "vol": 0.064,
+   "faces": 6,
+   "wt": true
+  },
+  "ratio": 1.06
+ },
+ {
+  "file": "p1s_cutter_zone.forma",
+  "legacy": {
+   "ms": 1.601332999598526,
+   "ok": true,
+   "err": "",
+   "vol": 0.000645,
+   "faces": 6,
+   "wt": true
+  },
+  "exact": {
+   "ms": 1.525595000202884,
+   "ok": true,
+   "err": "",
+   "vol": 0.000645,
+   "faces": 6,
+   "wt": true
+  },
+  "ratio": 0.95
+ },
+ {
+  "file": "sls_batch.forma",
+  "legacy": {
+   "ms": 3.9656409999224707,
+   "ok": true,
+   "err": "",
+   "vol": 4e-05,
+   "faces": 416,
+   "wt": true
+  },
+  "exact": {
+   "ms": 3.966684999795689,
+   "ok": true,
+   "err": "",
+   "vol": 4e-05,
+   "faces": 416,
+   "wt": true
+  },
+  "ratio": 1.0
+ },
+ {
+  "file": "tall_unstable.forma",
+  "legacy": {
+   "ms": 1.8588060002002749,
+   "ok": true,
+   "err": "",
+   "vol": 7.5e-05,
+   "faces": 44,
+   "wt": true
+  },
+  "exact": {
+   "ms": 2.0022960006826906,
+   "ok": true,
+   "err": "",
+   "vol": 7.5e-05,
+   "faces": 44,
+   "wt": true
+  },
+  "ratio": 1.08
+ },
+ {
+  "file": "thin_wall.forma",
+  "legacy": {
+   "ms": 1.7048159998012125,
+   "ok": true,
+   "err": "",
+   "vol": 1e-06,
+   "faces": 28,
+   "wt": true
+  },
+  "exact": {
+   "ms": 1.7811799998526112,
+   "ok": true,
+   "err": "",
+   "vol": 1e-06,
+   "faces": 28,
+   "wt": true
+  },
+  "ratio": 1.04
+ },
+ {
+  "file": "unsupported_ceiling.forma",
+  "legacy": {
+   "ms": 1.7737419993864023,
+   "ok": true,
+   "err": "",
+   "vol": 1.6e-05,
+   "faces": 20,
+   "wt": true
+  },
+  "exact": {
+   "ms": 1.8791519996739225,
+   "ok": true,
+   "err": "",
+   "vol": 1.6e-05,
+   "faces": 24,
+   "wt": true
+  },
+  "ratio": 1.06
+ },
+ {
+  "file": "upside_down_t.forma",
+  "legacy": {
+   "ms": 1.7793170000004466,
+   "ok": true,
+   "err": "",
+   "vol": 3.9e-05,
+   "faces": 28,
+   "wt": true
+  },
+  "exact": {
+   "ms": 1.807117999305774,
+   "ok": true,
+   "err": "",
+   "vol": 3.9e-05,
+   "faces": 28,
+   "wt": true
+  },
+  "ratio": 1.02
+ }
+]
