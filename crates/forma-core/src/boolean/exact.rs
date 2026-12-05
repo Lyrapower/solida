@@ -1058,6 +1058,47 @@ mod tests {
         }
     }
 
+    /// Mixed scale: a part of size 1000 (weld distance 1e-9) and a millimetre-sized tool 4e-10 off
+    /// a part face. The four tool vertices on that side move onto the face (the report says 4, and
+    /// the shift is the offset); the tool's own 1e-3 extent is untouched.
+    #[test]
+    fn weld_mixed_scale_moves_only_the_near_side() {
+        let a = gl(&[[0.0, 0.0, 0.0], [1000.0, 1000.0, 1000.0]]);
+        let (x0, x1) = (1000.0 + 4e-10, 1000.001);
+        let mut b = gl(&[
+            [x0, 1.0, 1.0],
+            [x0, 1.001, 1.0],
+            [x0, 1.0, 1.001],
+            [x0, 1.001, 1.001],
+            [x1, 1.0, 1.0],
+            [x1, 1.001, 1.001],
+        ]);
+        let _ = take_weld_report();
+        weld_coordinates(&[&a], &mut b).unwrap();
+        assert_eq!(xs(&b), vec![1000.0, 1000.0, 1000.0, 1000.0, x1, x1]);
+        let r = take_weld_report();
+        assert_eq!(r.moved, 4);
+        // The shift is exactly the stored offset (1000 + 4e-10 rounds to 1000 + 3.9995e-10 in f64).
+        assert_eq!(r.max_shift, x0 - 1000.0);
+    }
+
+    /// Several tools: each is welded onto the part and the tools already welded, never onto an
+    /// earlier tool's pre-weld value. Tool 1 sits 0.6 t off the part's 0 and moves to 0. Tool 2
+    /// sits 1.2 t off 0 and 0.6 t off tool 1's old value: it stays (no chain through tool 1).
+    /// Tool 3 sits 0.5 t off tool 2's value and moves onto it.
+    #[test]
+    fn weld_across_tools_uses_welded_anchors_only() {
+        let t = 1e-11;
+        let a = gl(&[[0.0, 0.0, 0.0], [10.0, 10.0, 10.0]]);
+        let mut t1 = gl(&[[0.6 * t, 1.0, 1.0]]);
+        let mut t2 = gl(&[[1.2 * t, 2.0, 2.0]]);
+        let mut t3 = gl(&[[1.7 * t, 3.0, 3.0]]);
+        weld_coordinates(&[&a], &mut t1).unwrap();
+        weld_coordinates(&[&a, &t1], &mut t2).unwrap();
+        weld_coordinates(&[&a, &t1, &t2], &mut t3).unwrap();
+        assert_eq!((xs(&t1), xs(&t2), xs(&t3)), (vec![0.0], vec![1.2 * t], vec![1.2 * t]));
+    }
+
     fn shells_of(m: &PolyMesh) -> usize {
         shells(m).len()
     }
@@ -1075,6 +1116,36 @@ mod tests {
         assert_eq!(shells_of(&m), 3);
         assert!(!drop_zero_volume_shells(&mut m));
         assert_eq!(shells_of(&m), 3);
+    }
+
+    /// A thin sheet is a real solid however thin: plates 5 x 5 x h next to a box of size 10 are
+    /// kept for h down to 1e-12 at the origin, and down to 4 ulp (4.7e-10) at 1e6. The per-shell
+    /// test compares a shell's signed volume with its own unsigned sum, which for a sheet is about
+    /// 1, not h. A sheet whose thickness rounds to zero in f64 (1e-12 at 1e6, below one ulp) has
+    /// no volume as input and is dropped as a skin.
+    #[test]
+    fn thin_sheets_are_not_dropped() {
+        let ulp6 = f64::from_bits(1e6f64.to_bits() + 1) - 1e6;
+        for (h, off) in [(1e-3, 0.0), (1e-6, 0.0), (1e-9, 0.0), (1e-12, 0.0), (1e-3, 1e6), (1e-6, 1e6), (4.0 * ulp6, 1e6), (1e-12, 1e6)] {
+            let mut m = make_box(10.0, 10.0, 10.0, 1);
+            // make_box refuses sizes <= 1e-9, so place the two z levels by hand.
+            let mut sheet = make_box(5.0, 5.0, 1.0, 2);
+            sheet.translate(Vec3::new(20.0 + off, off, 0.0));
+            for v in &mut sheet.verts {
+                v.z = if v.z > 0.0 { off + h } else { off };
+            }
+            let thick = sheet.verts.iter().map(|v| v.z).fold(f64::MIN, f64::max) - off;
+            m.append_mesh(&sheet);
+            assert_eq!(shells_of(&m), 2);
+            if thick > 0.0 {
+                assert!(!drop_zero_volume_shells(&mut m), "h={h} off={off}: sheet dropped");
+                assert_eq!(shells_of(&m), 2);
+            } else {
+                assert_eq!((h, off), (1e-12, 1e6), "only the sub-ulp sheet may round to zero");
+                assert!(drop_zero_volume_shells(&mut m), "a zero-thickness skin must be dropped");
+                assert_eq!(shells_of(&m), 1);
+            }
+        }
     }
 
     /// A zero-thickness skin (two coincident, opposite squares) is dropped; the solid next to it stays.
