@@ -490,3 +490,85 @@ fn batched_runs_keep_the_no_op_and_empty_rules() {
     let r = eval_script(&mut s, Dialect::Pipe, "p = box(1,1,1) | cut(box(2,2,1), at=(0,0,0.5)) | cut(box(2,2,1), at=(0,0,-0.5))");
     assert!(r.is_err(), "removing everything in a batched run must fail in strict mode");
 }
+
+// --- Tangency classes behind "silent failure" reports on other CAD kernels -------------------
+// (ModelRift's CadQuery/OCCT case: a union at exact tangency silently dropped a solid.) Each
+// expected value below is computed independently of the engine.
+
+/// Regular `n`-gon of radius `r` (forma's `cyl` cross-section), counter-clockwise.
+fn ngon(r: f64, n: usize) -> Vec<(f64, f64)> {
+    (0..n)
+        .map(|i| {
+            let a = 2.0 * std::f64::consts::PI * i as f64 / n as f64;
+            (r * a.cos(), r * a.sin())
+        })
+        .collect()
+}
+
+fn area(p: &[(f64, f64)]) -> f64 {
+    0.5 * (0..p.len()).map(|i| p[i].0 * p[(i + 1) % p.len()].1 - p[(i + 1) % p.len()].0 * p[i].1).sum::<f64>()
+}
+
+/// Convex clip (Sutherland-Hodgman) of `s` by `c`, both counter-clockwise.
+fn clip(s: &[(f64, f64)], c: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut out = s.to_vec();
+    for i in 0..c.len() {
+        let (a, b) = (c[i], c[(i + 1) % c.len()]);
+        let side = |p: (f64, f64)| (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0);
+        let inp = std::mem::take(&mut out);
+        for j in 0..inp.len() {
+            let (p, q) = (inp[j], inp[(j + 1) % inp.len()]);
+            let (sp, sq) = (side(p), side(q));
+            if sp >= 0.0 {
+                out.push(p);
+            }
+            if (sp >= 0.0) != (sq >= 0.0) {
+                let t = sp / (sp - sq);
+                out.push((p.0 + t * (q.0 - p.0), p.1 + t * (q.1 - p.1)));
+            }
+        }
+    }
+    out
+}
+
+/// A 48-segment core added into the exact bore (radius 1) of a 64-segment tube. The two
+/// polygons cross at many points; the union is the tube plus the part of the core outside the
+/// bore. The legacy kernel reports this as a valid solid with the volume off by 1.6e-5
+/// (relative) - a silent failure. Exact: to 1e-12.
+#[test]
+fn core_into_bore_with_different_tessellation_is_exact() {
+    if legacy() {
+        return;
+    }
+    let (outer, bore, core) = (ngon(2.0, 64), ngon(1.0, 64), ngon(1.0, 48));
+    let want = 2.0 * (area(&outer) - area(&bore) + area(&clip(&core, &bore)));
+    let (_, s) = eval(true, "p = cyl(2, 2, segs=64) | cut(cyl(1, 3, segs=64)) | add(cyl(1, 2, segs=48))")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let inv = MeshInvariants::compute(s.get_part("p").expect("part p"));
+    assert!(inv.is_valid_solid(), "{inv:?}");
+    assert!((inv.volume - want).abs() <= 1e-12 * want, "volume {} want {want}", inv.volume);
+}
+
+/// Solids that touch only along a line (a box side on a cylinder's silhouette edge) or at a
+/// point (a cube touching another at a corner) are a valid result: two shells, each watertight, total volume
+/// the sum. The legacy kernel refuses both as non-manifold.
+#[test]
+fn line_and_point_contact_give_two_valid_shells() {
+    if legacy() {
+        return;
+    }
+    let cyl = 0.5 * 64.0 * (2.0 * std::f64::consts::PI / 64.0).sin() * 2.0;
+    for (src, want) in [
+        ("p = cyl(1, 2, segs=64) | add(box(2,2,2), at=(2,0,0))", cyl + 8.0),
+        ("p = box(2,2,2) | add(box(1,1,1), at=(1.5,1.5,1.5))", 9.0),
+    ] {
+        let (_, s) = eval(true, src).unwrap_or_else(|e| panic!("{src}: {e}"));
+        let m = s.get_part("p").expect("part p");
+        let inv = MeshInvariants::compute(m);
+        assert!(inv.is_valid_solid(), "{src}: {inv:?}");
+        let c = components(m);
+        assert_eq!(c.len(), 2, "{src}: {c:?}");
+        assert!(c.iter().all(|(v, _)| *v > 0.0), "{src}: {c:?}");
+        assert!((inv.volume - want).abs() <= 1e-12 * want, "{src}: volume {} want {want}", inv.volume);
+    }
+}
