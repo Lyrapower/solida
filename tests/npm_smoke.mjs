@@ -335,7 +335,8 @@ section(flange, 0.0)
     { jsonrpc: "2.0", id: 12, method: "tools/call", params: { name: "eval", arguments: { code: "extra = box(1,1,1, at=(12,0,0))", out: [join(tmp, "bad.xyz")], scene: true } } },
   ];
   const mcpResponses = await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [join(ROOT, "bin", "forma-mcp.mjs"), "--log", mcpLog], {
+    // The server confines file access to its root (solida): the test's outputs live in `tmp`.
+    const child = spawn(process.execPath, [join(ROOT, "bin", "forma-mcp.mjs"), "--log", mcpLog, "--root", tmp], {
       stdio: ["pipe", "pipe", "pipe"],
     });
     let out = "";

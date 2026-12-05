@@ -3,7 +3,8 @@
 Solida is built for any agent that can either speak MCP over stdio or run a shell command and read
 JSON. Nothing here needs network access, an API key or a GPU. Everything below uses the native
 binaries from `cargo build --locked --release` (exact boolean kernel). The Node entry points in
-`bin/` load `wasm/forma.wasm`, which is still the old tolerance kernel until it is rebuilt.
+`bin/` load `wasm/forma.wasm`; the copy in the repository is still upstream's old-kernel build
+(it reports no build identity, and `audit/mcp_smoke.py` fails on it). CI rebuilds it from source.
 
 ## 1. Clients that speak MCP (Claude Code, including Claude Code pointed at a local Ollama model)
 
@@ -19,11 +20,26 @@ Project-scoped `.mcp.json` in the folder the agent works in (absolute path to yo
 
 or, from that folder: `claude mcp add solida -- /ABS/PATH/solida/target/release/forma-mcp`.
 
-The server exposes four tools (`eval`, `inspect`, `tx`, `export`). Exports are written relative to
-the server's working directory. Optional session journal: add `"args": ["--log", "/ABS/PATH/solida.jsonl"]`.
+The server exposes four tools (`eval`, `inspect`, `tx`, `export`).
 
-Check it without any client: `python3 audit/mcp_smoke.py /ABS/PATH/solida/target/release/forma-mcp`
-must print six PASS lines and exit 0.
+File access is confined to the server root: `--root DIR`, or `FORMA_MCP_ROOT`, or the directory the
+client starts the server in. Export paths and script `load()` files must resolve inside it: `..`,
+absolute paths elsewhere and symlinks leading out are refused, an export never writes through a
+symlink, and outputs are written to a temporary file and renamed into place. `--no-fs` turns off
+script file reads altogether. Requests are limited to 16 MB per line and renders to 4096 px.
+Cancellation (`notifications/cancelled`) is not supported: a running `eval` finishes; to stop one,
+stop the server process. Example with a fixed root and a session journal:
+
+```json
+{ "mcpServers": { "solida": { "command": "/ABS/PATH/solida/target/release/forma-mcp",
+  "args": ["--root", "/ABS/PATH/work", "--log", "/ABS/PATH/work/solida.jsonl"] } } }
+```
+
+Which build answered: the MCP `initialize` reply carries `serverInfo.solida = {commit, kernel}`;
+`forma version --json` prints the same for the CLI. Check a server without any client:
+`python3 audit/mcp_smoke.py /ABS/PATH/solida/target/release/forma-mcp --expect-commit <commit>`
+(every line PASS, exit 0); `python3 audit/mcp_adversarial.py <same path>` runs the path, frame and
+limit checks.
 
 ## 2. Workers without MCP (a plain local model behind your own harness)
 

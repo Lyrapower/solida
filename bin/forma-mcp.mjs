@@ -6,13 +6,94 @@
  * named `view`, single-part `inspect(part=...)`, staleness tracking, and `--log`/`FORMA_MCP_LOG`.
  */
 
-import { readFileSync } from "node:fs";
-import { appendFile, mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { dirname, extname } from "node:path";
+import { lstatSync, readFileSync, realpathSync, existsSync } from "node:fs";
+import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, isAbsolute, join, resolve, sep } from "node:path";
 import { performance } from "node:perf_hooks";
-import { createInterface } from "node:readline";
 import { loadForma } from "../lib/index.mjs";
 import { writeBlendFromGlbBytes } from "./blend-bridge.mjs";
+
+/**
+ * File access is confined to a server root (`--root DIR`, FORMA_MCP_ROOT, or the working
+ * directory at start-up), as in the native server: export paths and script `load()` files must
+ * resolve inside it, through no symlink leaving it; exports never write through a symlink and go
+ * through a temporary file + rename; `--no-fs` disables script file reads.
+ */
+const SANDBOX = (() => {
+  const argv = process.argv.slice(2);
+  let root = process.env.FORMA_MCP_ROOT && process.env.FORMA_MCP_ROOT.trim() ? process.env.FORMA_MCP_ROOT : null;
+  let allowImport = true;
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === "--root") root = argv[++i];
+    else if (argv[i].startsWith("--root=")) root = argv[i].slice(7);
+    else if (argv[i] === "--no-fs") allowImport = false;
+  }
+  const canon = realpathSync(root ?? process.cwd());
+  process.chdir(canon);
+  return { root: canon, allowImport };
+})();
+
+const within = (p) => p === SANDBOX.root || p.startsWith(SANDBOX.root.endsWith(sep) ? SANDBOX.root : SANDBOX.root + sep);
+
+function deepestExisting(p) {
+  let cur = p;
+  while (!existsSync(cur)) {
+    const up = dirname(cur);
+    if (up === cur) break;
+    cur = up;
+  }
+  return cur;
+}
+
+/** Resolve a path inside the root, or throw. Used for exports (target may not exist yet). */
+function resolveOut(p) {
+  if (p.includes("\0")) throw new Error(`path '${p}' contains a NUL byte`);
+  if (p.split(/[\\/]+/).includes("..")) throw new Error(`path '${p}' contains '..'; outputs must stay inside the server root`);
+  const full = isAbsolute(p) ? resolve(p) : resolve(SANDBOX.root, p);
+  if (!within(full)) throw new Error(`path '${p}' is outside the server root '${SANDBOX.root}'`);
+  const anc = realpathSync(deepestExisting(dirname(full)));
+  if (!within(anc)) throw new Error(`path '${p}' leads outside the server root`);
+  if (existsSync(full) || (() => { try { lstatSync(full); return true; } catch { return false; } })()) {
+    const st = lstatSync(full);
+    if (st.isSymbolicLink()) throw new Error(`refusing to write '${p}': it is a symlink`);
+    if (st.isDirectory()) throw new Error(`refusing to write '${p}': it is a directory`);
+  }
+  return full;
+}
+
+/** Resolve a file a script wants to read, or return null (Forma then reports it missing). */
+function resolveIn(p) {
+  if (!SANDBOX.allowImport || p.includes("\0")) return null;
+  const full = isAbsolute(p) ? resolve(p) : resolve(SANDBOX.root, p);
+  try {
+    const real = realpathSync(full);
+    return within(real) ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+const MAX_RENDER_SIZE = 4096;
+function renderSize(args) {
+  if (args.size == null) return 512;
+  if (!Number.isInteger(args.size) || args.size < 16 || args.size > MAX_RENDER_SIZE) {
+    throw new Error(`'size' must be an integer from 16 to ${MAX_RENDER_SIZE}`);
+  }
+  return args.size;
+}
+
+let TMP_SEQ = 0;
+/** Write via a temporary file next to the target and rename it into place. */
+async function atomicWrite(target, data, encoding) {
+  const tmp = join(dirname(target), `.${basename(target)}.solida-tmp-${process.pid}-${TMP_SEQ++}${extname(target)}`);
+  try {
+    await writeFile(tmp, data, encoding);
+    await rename(tmp, target);
+  } catch (e) {
+    await rm(tmp, { force: true });
+    throw e;
+  }
+}
 
 const VERSION = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8")
@@ -151,64 +232,64 @@ function collectExportPaths(args) {
   return out;
 }
 
-async function exportSinglePath(session, p, { part, isScene, size, view }) {
-  const parent = dirname(p);
-  if (parent && parent !== ".") {
-    await mkdir(parent, { recursive: true });
-  }
+async function exportSinglePath(session, p, { part, isScene, size, view, target }) {
+  const label = p;
+  p = target;
+  await mkdir(dirname(p), { recursive: true });
+  if (!within(realpathSync(dirname(p)))) throw new Error(`'${label}' resolves outside the server root`);
   const ext = extname(p).replace(/^\./, "").toLowerCase();
   if (isScene) {
     const partsCount = Object.keys(session.inspect().parts ?? {}).length;
     if (ext === "png") {
       const t0 = performance.now();
       const bytes = session.exportViewPngBytes({ size, view, scene: true });
-      await writeFile(p, bytes);
+      await atomicWrite(p, bytes);
       const ms = performance.now() - t0;
       return [
-        `OK rendered ${size}x${size} scene ${view} preview '${p}' (parts=${partsCount}) [${ms.toFixed(2)}ms]`,
+        `OK rendered ${size}x${size} scene ${view} preview '${label}' (parts=${partsCount}) [${ms.toFixed(2)}ms]`,
         bytes,
       ];
     }
     if (ext === "svg") {
       const t0 = performance.now();
       const svg = session.exportSceneSvg();
-      await writeFile(p, svg, "utf-8");
+      await atomicWrite(p, svg, "utf-8");
       const ms = performance.now() - t0;
       return [
-        `OK drew scene engineering blueprint '${p}' (parts=${partsCount}) [${ms.toFixed(2)}ms]`,
+        `OK drew scene engineering blueprint '${label}' (parts=${partsCount}) [${ms.toFixed(2)}ms]`,
         null,
       ];
     }
     if (ext === "blend") {
       await writeBlendFromGlbBytes(session.exportSceneBytes("glb"), p);
       const byteLen = (await stat(p)).size;
-      return [`OK exported multi-node scene '${p}' (${byteLen} bytes, parts=${partsCount})`, null];
+      return [`OK exported multi-node scene '${label}' (${byteLen} bytes, parts=${partsCount})`, null];
     }
     const bytes = session.exportSceneBytes(ext);
-    await writeFile(p, bytes);
-    return [`OK exported multi-node scene '${p}' (${bytes.length} bytes, parts=${partsCount})`, null];
+    await atomicWrite(p, bytes);
+    return [`OK exported multi-node scene '${label}' (${bytes.length} bytes, parts=${partsCount})`, null];
   }
 
   const t0 = performance.now();
   if (ext === "png") {
     const bytes = session.exportViewPngBytes({ part, size, view, scene: false });
-    await writeFile(p, bytes);
+    await atomicWrite(p, bytes);
     const ms = performance.now() - t0;
-    return [`OK rendered ${size}x${size} ${view} preview '${p}' [${ms.toFixed(2)}ms]`, bytes];
+    return [`OK rendered ${size}x${size} ${view} preview '${label}' [${ms.toFixed(2)}ms]`, bytes];
   }
   if (ext === "blend") {
     await writeBlendFromGlbBytes(session.exportBytes("glb", { part }), p);
   } else {
     const writtenBytes = session.exportBytes(ext, { part, size });
-    await writeFile(p, writtenBytes);
+    await atomicWrite(p, writtenBytes);
   }
   const ms = performance.now() - t0;
   if (ext === "svg") {
-    return [`OK drew engineering blueprint '${p}' [${ms.toFixed(2)}ms]`, null];
+    return [`OK drew engineering blueprint '${label}' [${ms.toFixed(2)}ms]`, null];
   }
   const inv = session.invariants(part);
   return [
-    `OK exported '${p}' V=${inv.verts} F=${inv.faces} WT=${inv.watertight ? "ok" : "BAD"} NM=${inv.non_manifold_edges} vol=${Number(inv.volume).toFixed(3)}`,
+    `OK exported '${label}' V=${inv.verts} F=${inv.faces} WT=${inv.watertight ? "ok" : "BAD"} NM=${inv.non_manifold_edges} vol=${Number(inv.volume).toFixed(3)}`,
     null,
   ];
 }
@@ -229,8 +310,10 @@ async function preloadLocalAssets(session, code) {
     const key = m[1].trim();
     if (!key || seen.has(key)) continue;
     seen.add(key);
+    const real = resolveIn(key);
+    if (!real) continue; // outside the root, --no-fs, or missing: Forma reports it
     try {
-      const bytes = await readFile(key);
+      const bytes = await readFile(real);
       session.insertAsset(key, bytes);
     } catch {
       // Let Forma's own load() report missing/invalid files cleanly
@@ -245,6 +328,9 @@ async function handleToolCall(engine, session, name, args) {
         return [true, "ERR: missing 'code' string", []];
       }
       const outPaths = collectEvalOutPaths(args);
+      // Every output path and the render size are checked before the script runs.
+      const targets = outPaths.map(resolveOut);
+      const size = renderSize(args);
       const strict = args.strict == null ? true : Boolean(args.strict);
       await preloadLocalAssets(session, args.code);
       const obs = session.eval(args.code, { strict });
@@ -258,13 +344,12 @@ async function handleToolCall(engine, session, name, args) {
       }
       const part = typeof args.part === "string" ? args.part.trim() : "";
       const isScene = args.scene === true;
-      const size = Number.isInteger(args.size) ? args.size : 512;
       const view =
         typeof args.view === "string" && args.view.trim().length > 0 ? args.view.trim() : "quad";
       const pngs = [];
-      for (const p of outPaths) {
+      for (const [i, p] of outPaths.entries()) {
         try {
-          const [msg, pngBytes] = await exportSinglePath(session, p, { part, isScene, size, view });
+          const [msg, pngBytes] = await exportSinglePath(session, p, { part, isScene, size, view, target: targets[i] });
           lines.push(msg);
           if (pngBytes) pngs.push(pngBytes);
         } catch (exportErr) {
@@ -302,15 +387,16 @@ async function handleToolCall(engine, session, name, args) {
     }
     if (name === "export") {
       const paths = collectExportPaths(args);
+      const targets = paths.map(resolveOut);
+      const size = renderSize(args);
       const part = typeof args.part === "string" ? args.part.trim() : "";
       const isScene = args.scene === true;
-      const size = Number.isInteger(args.size) ? args.size : 512;
       const view =
         typeof args.view === "string" && args.view.trim().length > 0 ? args.view.trim() : "quad";
       const lines = [];
       const pngs = [];
-      for (const p of paths) {
-        const [msg, pngBytes] = await exportSinglePath(session, p, { part, isScene, size, view });
+      for (const [i, p] of paths.entries()) {
+        const [msg, pngBytes] = await exportSinglePath(session, p, { part, isScene, size, view, target: targets[i] });
         lines.push(msg);
         if (pngBytes) pngs.push(pngBytes);
       }
@@ -355,6 +441,40 @@ async function appendJournal(logPath, recSeq, tool, args, session, isError, text
   }
 }
 
+/** Largest accepted request line; longer lines are skipped without being kept in memory. */
+const MAX_FRAME = 16 << 20;
+const TOO_LARGE = Symbol("too large");
+
+async function* boundedLines(stream) {
+  let parts = [];
+  let size = 0;
+  let dropping = false;
+  for await (const chunk of stream) {
+    let start = 0;
+    for (;;) {
+      const nl = chunk.indexOf(10, start);
+      const piece = nl === -1 ? chunk.subarray(start) : chunk.subarray(start, nl);
+      if (!dropping) {
+        size += piece.length;
+        if (size > MAX_FRAME) {
+          dropping = true;
+          parts = [];
+        } else {
+          parts.push(piece);
+        }
+      }
+      if (nl === -1) break;
+      if (dropping) yield TOO_LARGE;
+      else yield Buffer.concat(parts).toString("utf8");
+      parts = [];
+      size = 0;
+      dropping = false;
+      start = nl + 1;
+    }
+  }
+  if (!dropping && size > 0) yield Buffer.concat(parts).toString("utf8");
+}
+
 async function runServer() {
   const logPath = parseLogPath(process.argv.slice(2), process.env.FORMA_MCP_LOG);
   let engine = await loadForma();
@@ -363,10 +483,20 @@ async function runServer() {
   let session = engine.createSession();
   let recSeq = 0;
 
-  const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const send = (obj) => process.stdout.write(JSON.stringify(obj) + "\n");
+  let buildInfo;
+  try {
+    buildInfo = engine.buildInfo();
+  } catch {
+    buildInfo = { commit: "unknown", kernel: "unknown (this forma.wasm has no build identity)" };
+  }
 
-  for await (const line of rl) {
+  for await (const frame of boundedLines(process.stdin)) {
+    if (frame === TOO_LARGE) {
+      send({ jsonrpc: "2.0", id: null, error: { code: -32600, message: `request larger than ${MAX_FRAME} bytes; skipped` } });
+      continue;
+    }
+    const line = frame;
     const trimmed = line.trim();
     if (!trimmed) continue;
 
@@ -393,7 +523,11 @@ async function runServer() {
         result: {
           protocolVersion: "2024-11-05",
           capabilities: { tools: {} },
-          serverInfo: { name: "forma-mcp", version: VERSION },
+          serverInfo: {
+            name: "forma-mcp",
+            version: VERSION,
+            solida: { commit: buildInfo.commit, kernel: buildInfo.kernel, entry: "node + wasm" },
+          },
         },
       });
     } else if (method === "ping") {
