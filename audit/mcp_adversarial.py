@@ -8,8 +8,9 @@ Each check runs against a fresh server whose root is a fresh temp directory, wit
 absolute paths, symlinked directories, symlinked targets), script file reads outside the root,
 oversized and malformed frames, unknown methods and bad params, notifications, render-size
 limits, failure without residue (no partial files, scene unchanged after a refused call),
-cancellation (not supported: reported, and the server must stay correct), and that
-`tx reset` keeps the confinement.
+stopping a call (cancel, time budget, memory budget: no response for a cancelled request, no
+computation or file write afterwards, scene as before), and that `tx reset` keeps the
+confinement.
 """
 import json, os, select, subprocess, sys, tempfile, time
 
@@ -189,16 +190,127 @@ check("missing tool name is an error", r is not None and r.get("result", {}).get
 s.send_raw((json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}) + "\n").encode())
 check("notification gets no response", s.alive())  # the next line read is the ping's answer
 
-# --- 5. Cancellation (not supported by this server) -----------------------------------------
-heavy = "h = sphere(1, segs=96)" + "".join(f" | cut(sphere(0.2, segs=24), at=({0.9*((i%5)-2)/2},{0.9*((i//5)-2)/2},0.95))" for i in range(25))
+# --- 5. Stopping a call: cancel, time budget, memory budget --------------------------------
+# A stopped call must really stop: no response for a cancelled request (MCP spec), no
+# computation continuing in the background, no file written later, and the scene exactly as it
+# was before the call (later calls still see earlier parts).
+CUTS = "".join(f" | cut(sphere(0.05, segs=32), at=({(i % 10) / 10 - 0.45},{(i // 10) / 10 - 0.45},0.98))" for i in range(100))
+HEAVY = "\n".join(f"h{k} = sphere(1, segs=200){CUTS}" for k in range(40))  # about 1 s per line natively
+
+
+def tree_cpu_seconds(pid):
+    """CPU seconds used so far by `pid` and its descendants (Linux /proc, else ps)."""
+    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True).stdout.split()
+    kids = {}
+    for p, pp in zip(out[0::2], out[1::2]):
+        kids.setdefault(int(pp), []).append(int(p))
+    todo, pids = [pid], []
+    while todo:
+        p = todo.pop()
+        pids.append(p)
+        todo += kids.get(p, [])
+    total = 0.0
+    tick = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
+    for p in pids:
+        try:
+            with open(f"/proc/{p}/stat") as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+            total += (int(fields[11]) + int(fields[12])) / tick
+        except FileNotFoundError:
+            t = subprocess.run(["ps", "-o", "time=", "-p", str(p)], capture_output=True, text=True).stdout.strip()
+            if t:
+                parts = [float(x) for x in t.replace("-", ":").split(":")]
+                sec = 0.0
+                for x in parts:
+                    sec = sec * 60 + x
+                total += sec
+    return total
+
+
+def quiet_after(srv, seconds=3.0):
+    """CPU used by the server's process tree over `seconds` of idling."""
+    c0 = tree_cpu_seconds(srv.p.pid)
+    time.sleep(seconds)
+    return tree_cpu_seconds(srv.p.pid) - c0
+
+
+def drain(srv, seconds):
+    """Every message that arrives within `seconds`."""
+    got, end = [], time.time() + seconds
+    while time.time() < end:
+        m = srv.read(timeout=max(0.05, end - time.time()))
+        if m is None:
+            break
+        got.append(m)
+    return got
+
+
+t, root, outside = fresh()
+s = Server(root)
+init = (s.call("initialize", {}) or {}).get("result", {}).get("serverInfo", {}).get("solida", {})
+check("serverInfo says tool calls run isolated", init.get("isolated_calls") is True, str(init))
+s.tool("eval", {"code": BOX})
+_, insp0 = s.tool("inspect", {})
 s.id += 1
 hid = s.id
-s.send_raw((json.dumps({"jsonrpc": "2.0", "id": hid, "method": "tools/call", "params": {"name": "eval", "arguments": {"code": heavy}}}) + "\n").encode())
+s.send_raw((json.dumps({"jsonrpc": "2.0", "id": hid, "method": "tools/call",
+                        "params": {"name": "eval", "arguments": {"code": HEAVY, "out": ["late.glb"]}}}) + "\n").encode())
+time.sleep(1.0)
+t_cancel = time.time()
 s.send_raw((json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": hid, "reason": "test"}}) + "\n").encode())
-r = s.read(timeout=120)
-check("cancel: request still answered exactly once (cancellation is not supported; the eval runs to completion)",
-      r is not None and r.get("id") == hid, str(r)[:120])
-check("server alive and consistent after the cancel notification", s.alive())
+pong = s.call("ping", timeout=30)
+check("cancel: server answers at once", pong is not None and pong.get("result") == {} and time.time() - t_cancel < 10, str(pong)[:120])
+late = drain(s, 3.0)
+check("cancel: no response for the cancelled request", pong is not None and pong.get("id") != hid and all(m.get("id") != hid for m in late),
+      str(late)[:160])
+cpu = quiet_after(s)
+check("cancel: no computation continues afterwards", cpu < 0.5, f"{cpu:.2f} CPU s in 3 s")
+_, insp1 = s.tool("inspect", {})
+check("cancel: scene is exactly as before the call", insp1 == insp0, insp1[:160])
+time.sleep(1.0)
+check("cancel: the cancelled call wrote no file, now or later", not os.path.exists(os.path.join(root, "late.glb"))
+      and not any(".solida-tmp-" in p for p in tree(root)), str(tree(root)))
+err, text = s.tool("eval", {"code": "r = p | move(2,0,0)"})
+check("cancel: later calls still see earlier parts", not err and "r" in text, text[:160])
+# A cancel for a request that already finished changes nothing.
+s.send_raw((json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}) + "\n").encode())
+check("cancel of a finished request is harmless", s.alive())
+s.close()
+
+t, root, outside = fresh()
+s = Server(root, ["--call-timeout-ms", "1500"])
+s.tool("eval", {"code": BOX})
+_, insp0 = s.tool("inspect", {})
+t0 = time.time()
+err, text = s.tool("eval", {"code": HEAVY, "out": ["late.glb"]}, timeout=120)
+dt = time.time() - t0
+check("time budget: an over-long call is stopped and answered", err and "time budget" in text and dt < 15, f"{dt:.1f} s: {text[:160]}")
+cpu = quiet_after(s)
+check("time budget: no computation continues afterwards", cpu < 0.5, f"{cpu:.2f} CPU s in 3 s")
+_, insp1 = s.tool("inspect", {})
+check("time budget: scene is exactly as before the call", insp1 == insp0, insp1[:160])
+check("time budget: no file written, now or later", not os.path.exists(os.path.join(root, "late.glb"))
+      and not any(".solida-tmp-" in p for p in tree(root)))
+err, text = s.tool("eval", {"code": "r = p | move(2,0,0)"})
+check("time budget: server keeps working with the same scene", not err and "r" in text, text[:160])
+s.close()
+
+t, root, outside = fresh()
+s = Server(root, ["--mem-limit-mb", "48"])
+s.tool("eval", {"code": BOX})
+_, insp0 = s.tool("inspect", {})
+err, text = s.tool("eval", {"code": "\n".join(HEAVY.splitlines()[:3]), "out": ["big.glb"]}, timeout=180)
+check("memory budget: a call over the budget is stopped and answered", err and "memory budget" in text, text[:200])
+_, insp1 = s.tool("inspect", {})
+check("memory budget: scene is exactly as before the call", insp1 == insp0, insp1[:160])
+check("memory budget: no file written", not os.path.exists(os.path.join(root, "big.glb")) and not any(".solida-tmp-" in p for p in tree(root)))
+err, text = s.tool("eval", {"code": "r = p | move(2,0,0)"})
+check("memory budget: server keeps working with the same scene", not err and "r" in text, text[:160])
+s.close()
+
+# Back to a default server for the remaining checks.
+t, root, outside = fresh()
+s = Server(root)
 
 # --- 6. tx reset keeps the confinement -------------------------------------------------------
 s.tool("tx", {"action": "reset"})

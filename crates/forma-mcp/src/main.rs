@@ -6,6 +6,12 @@
 //!   3. `tx`      — Copy-on-write snapshot control (`checkpoint`, `rollback`, `undo`, `reset`)
 //!   4. `export`  — Export `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.blend` (via Blender bridge), or 4-view `.png`
 
+mod budget;
+mod supervisor;
+
+#[global_allocator]
+static ALLOC: budget::Budget = budget::Budget;
+
 use forma_core::{Scene, SceneError};
 use forma_lang::{eval_script, spec_topic, Dialect, SPEC_PIPE};
 use serde_json::{json, Value};
@@ -18,6 +24,9 @@ struct ToolCallResult {
     is_error: bool,
     text: String,
     png_blocks: Vec<Vec<u8>>,
+    /// How to redo this call's effect on the scene in a fresh worker (no file output), if it
+    /// had one. Kept by the supervisor; never sent to the client.
+    replay: Option<Value>,
 }
 
 impl ToolCallResult {
@@ -26,6 +35,7 @@ impl ToolCallResult {
             is_error: false,
             text: text.into(),
             png_blocks: Vec::new(),
+            replay: None,
         }
     }
 
@@ -34,6 +44,7 @@ impl ToolCallResult {
             is_error: false,
             text: text.into(),
             png_blocks,
+            replay: None,
         }
     }
 
@@ -42,7 +53,13 @@ impl ToolCallResult {
             is_error: true,
             text: text.into(),
             png_blocks: Vec::new(),
+            replay: None,
         }
+    }
+
+    fn with_replay(mut self, op: Value) -> Self {
+        self.replay = Some(op);
+        self
     }
 }
 
@@ -479,53 +496,58 @@ fn handle_tool_call_in(sb: &Sandbox, scene: &mut Scene, name: &str, args: &Value
                 Ok(n) => n,
                 Err(e) => return ToolCallResult::err(e),
             };
-            scene.strict_manifold = args.get("strict").and_then(|v| v.as_bool()).unwrap_or(true);
-            let obs = match eval_script(scene, Dialect::Pipe, code) {
-                Ok(obs) => obs,
-                Err(e) => return ToolCallResult::err(format!("ERR: {e}")),
-            };
-            let mut lines = vec![obs.text];
-            if let Some(crit) = scene.lint(forma_core::LintOptions::default()).critique_text() {
-                lines.push(crit);
-            }
-            if out_paths.is_empty() {
-                return ToolCallResult::ok(lines.join("\n"));
-            }
-            let part = args
-                .get("part")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let is_scene = args.get("scene").and_then(|v| v.as_bool()).unwrap_or(false);
-            let view = args
-                .get("view")
-                .and_then(|v| v.as_str())
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("quad");
-            let mut pngs = Vec::new();
-            for (p, target) in out_paths.iter().zip(&targets) {
-                match export_single_path(sb, scene, p, target, part, is_scene, size, view) {
-                    Ok((msg, maybe_png)) => {
-                        lines.push(msg);
-                        if let Some(bytes) = maybe_png {
-                            pngs.push(bytes);
+            let strict = args.get("strict").and_then(|v| v.as_bool()).unwrap_or(true);
+            let replay = json!({ "tool": "eval", "code": code, "strict": strict });
+            scene.strict_manifold = strict;
+            let mut after_eval = || -> ToolCallResult {
+                let obs = match eval_script(scene, Dialect::Pipe, code) {
+                    Ok(obs) => obs,
+                    Err(e) => return ToolCallResult::err(format!("ERR: {e}")),
+                };
+                let mut lines = vec![obs.text];
+                if let Some(crit) = scene.lint(forma_core::LintOptions::default()).critique_text() {
+                    lines.push(crit);
+                }
+                if out_paths.is_empty() {
+                    return ToolCallResult::ok(lines.join("\n"));
+                }
+                let part = args
+                    .get("part")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty());
+                let is_scene = args.get("scene").and_then(|v| v.as_bool()).unwrap_or(false);
+                let view = args
+                    .get("view")
+                    .and_then(|v| v.as_str())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("quad");
+                let mut pngs = Vec::new();
+                for (p, target) in out_paths.iter().zip(&targets) {
+                    match export_single_path(sb, scene, p, target, part, is_scene, size, view) {
+                        Ok((msg, maybe_png)) => {
+                            lines.push(msg);
+                            if let Some(bytes) = maybe_png {
+                                pngs.push(bytes);
+                            }
+                        }
+                        Err(e) => {
+                            let detail = e.strip_prefix("ERR: ").unwrap_or(&e);
+                            lines.push(format!(
+                                "ERR: export '{p}' failed after eval succeeded (scene at r{}): {detail}",
+                                scene.revision()
+                            ));
+                            return ToolCallResult::err(lines.join("\n"));
                         }
                     }
-                    Err(e) => {
-                        let detail = e.strip_prefix("ERR: ").unwrap_or(&e);
-                        lines.push(format!(
-                            "ERR: export '{p}' failed after eval succeeded (scene at r{}): {detail}",
-                            scene.revision()
-                        ));
-                        return ToolCallResult::err(lines.join("\n"));
-                    }
                 }
-            }
-            if let Some(note) = multi_part_single_export_note(scene, part, is_scene) {
-                lines.push(note);
-            }
-            ToolCallResult::ok_with_pngs(lines.join("\n"), pngs)
+                if let Some(note) = multi_part_single_export_note(scene, part, is_scene) {
+                    lines.push(note);
+                }
+                ToolCallResult::ok_with_pngs(lines.join("\n"), pngs)
+            };
+            after_eval().with_replay(replay)
         }
         "inspect" => {
             if let Some(topic) = args
@@ -596,10 +618,11 @@ fn handle_tool_call_in(sb: &Sandbox, scene: &mut Scene, name: &str, args: &Value
                     "unknown tx action '{action}' (valid: checkpoint, rollback, undo, reset)"
                 )),
             };
-            match res {
+            let r = match res {
                 Ok(msg) => ToolCallResult::ok(msg),
                 Err(e) => ToolCallResult::err(format!("ERR: {e}")),
-            }
+            };
+            r.with_replay(json!({ "tool": "tx", "args": args }))
         }
         "export" => {
             let paths = match collect_export_paths(args) {
@@ -791,12 +814,55 @@ fn sandbox_from(args: &[String], env_root: Option<String>) -> Result<Sandbox, St
     Ok(Sandbox { root: Some(canon), allow_import })
 }
 
+/// `serverInfo` and capabilities. `isolated` says whether tool calls run in a worker process
+/// (stoppable by cancel or budget) or in this process.
+fn initialize_result(isolated: bool) -> Value {
+    json!({
+        "protocolVersion": "2024-11-05",
+        "capabilities": { "tools": {} },
+        "serverInfo": {
+            "name": "forma-mcp",
+            "version": env!("CARGO_PKG_VERSION"),
+            "solida": {
+                "commit": forma_core::build_info::COMMIT,
+                "kernel": forma_core::build_info::kernel(),
+                "isolated_calls": isolated
+            }
+        }
+    })
+}
+
+/// Value of `--name N` or `--name=N`, if given and a non-negative integer.
+fn flag_u64(argv: &[String], name: &str) -> Result<Option<u64>, String> {
+    let mut i = 0;
+    while i < argv.len() {
+        let v = if argv[i] == name {
+            i += 1;
+            argv.get(i).cloned()
+        } else {
+            argv[i].strip_prefix(&format!("{name}=")).map(str::to_string)
+        };
+        if let Some(v) = v {
+            return v.trim().parse::<u64>().map(Some).map_err(|_| format!("{name} needs a whole number, got '{v}'"));
+        }
+        i += 1;
+    }
+    Ok(None)
+}
+
 fn main() {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let log_path = parse_log_path_from(argv.iter(), std::env::var("FORMA_MCP_LOG").ok());
     let sb = match sandbox_from(&argv, std::env::var("FORMA_MCP_ROOT").ok()) {
         Ok(sb) => sb,
         Err(e) => {
+            eprintln!("forma-mcp: {e}");
+            std::process::exit(2);
+        }
+    };
+    let (timeout_ms, mem_mb) = match (flag_u64(&argv, "--call-timeout-ms"), flag_u64(&argv, "--mem-limit-mb")) {
+        (Ok(t), Ok(m)) => (t.unwrap_or(120_000), m.unwrap_or(4096)),
+        (Err(e), _) | (_, Err(e)) => {
             eprintln!("forma-mcp: {e}");
             std::process::exit(2);
         }
@@ -808,6 +874,22 @@ fn main() {
             std::process::exit(2);
         }
     }
+    if argv.iter().any(|a| a == "--worker") {
+        budget::set_limit(usize::try_from(mem_mb).unwrap_or(usize::MAX).saturating_mul(1 << 20));
+        serve(&sb, log_path.as_deref(), true);
+    } else {
+        let limits = supervisor::Limits {
+            call_timeout: (timeout_ms > 0).then(|| std::time::Duration::from_millis(timeout_ms)),
+            mem_limit_mb: usize::try_from(mem_mb).unwrap_or(usize::MAX),
+        };
+        supervisor::run(&argv, limits, &sb);
+    }
+}
+
+/// The JSON-RPC loop that runs tool calls in this process (the worker).
+fn serve(sb: &Sandbox, log_path: Option<&Path>, worker: bool) {
+    let sb = sb.clone();
+    let log_path = log_path.map(Path::to_path_buf);
     let stdin = io::stdin();
     let stdout = io::stdout();
     let mut scene = sb.new_scene();
@@ -855,22 +937,25 @@ fn main() {
         let method = req.get("method").and_then(|v| v.as_str()).unwrap_or("");
 
         let resp = match method {
-            "initialize" => json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "result": {
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": { "tools": {} },
-                    "serverInfo": {
-                        "name": "forma-mcp",
-                        "version": env!("CARGO_PKG_VERSION"),
-                        "solida": {
-                            "commit": forma_core::build_info::COMMIT,
-                            "kernel": forma_core::build_info::kernel()
+            "initialize" => json!({ "jsonrpc": "2.0", "id": id, "result": initialize_result(false) }),
+            // Worker only: rebuild the scene from the supervisor's journal, writing no files.
+            "solida/replay" if worker => {
+                let ops = req.get("params").and_then(|p| p.get("ops")).and_then(Value::as_array).cloned().unwrap_or_default();
+                for op in &ops {
+                    match op.get("tool").and_then(Value::as_str) {
+                        Some("eval") => {
+                            scene.strict_manifold = op.get("strict").and_then(Value::as_bool).unwrap_or(true);
+                            let code = op.get("code").and_then(Value::as_str).unwrap_or("");
+                            let _ = eval_script(&mut scene, Dialect::Pipe, code);
                         }
+                        Some("tx") => {
+                            let _ = handle_tool_call_in(&sb, &mut scene, "tx", op.get("args").unwrap_or(&Value::Null));
+                        }
+                        _ => {}
                     }
                 }
-            }),
+                json!({ "jsonrpc": "2.0", "id": id, "result": { "replayed": ops.len(), "rev": scene.revision() } })
+            }
             "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),
             "tools/list" => json!({
                 "jsonrpc": "2.0",
@@ -909,15 +994,20 @@ fn main() {
                         t0.elapsed().as_secs_f64() * 1000.0,
                     );
                 }
+                let replay = call_res.replay.clone();
                 let (content, is_err) = tool_call_content(call_res);
-                json!({
+                let mut resp = json!({
                     "jsonrpc": "2.0",
                     "id": id,
                     "result": {
                         "content": content,
                         "isError": is_err
                     }
-                })
+                });
+                if worker {
+                    resp["_replay"] = replay.unwrap_or(Value::Null);
+                }
+                resp
             }
             _ => json!({
                 "jsonrpc": "2.0",

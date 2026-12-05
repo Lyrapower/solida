@@ -27,8 +27,25 @@ client starts the server in. Export paths and script `load()` files must resolve
 absolute paths elsewhere and symlinks leading out are refused, an export never writes through a
 symlink, and outputs are written to a temporary file and renamed into place. `--no-fs` turns off
 script file reads altogether. Requests are limited to 16 MB per line and renders to 4096 px.
-Cancellation (`notifications/cancelled`) is not supported: a running `eval` finishes; to stop one,
-stop the server process. Example with a fixed root and a session journal:
+
+Tool calls run in a separate worker process that holds the scene, so a call can be stopped:
+
+- `notifications/cancelled` for the running call kills the worker at once; no response is sent for
+  that request (as the MCP spec asks), and a cancel for a queued request drops it;
+- `--call-timeout-ms N` (default 120000, 0 = none) stops a call that runs longer and answers it
+  with an error;
+- `--mem-limit-mb N` (default 4096, 0 = none) stops a call whose memory goes over the budget.
+  Native: the worker's heap is capped (allocations beyond it fail). Node: the worker's resident
+  memory growth during the call is sampled every 100 ms.
+
+A stopped call leaves nothing running and writes no file afterwards; its temporary export files
+are removed. The scene is rebuilt in a fresh worker by replaying the earlier `eval` scripts and
+`tx` actions (no file output), so it is the scene from before the stopped call. A replay re-reads
+files that scripts `load()`; if one changed in between, the rebuilt part follows the new file.
+After a restart, the `sync:` render/export markers may show as stale until the next export.
+`serverInfo.solida.isolated_calls` is `true` when this applies.
+
+Example with a fixed root and a session journal:
 
 ```json
 { "mcpServers": { "solida": { "command": "/ABS/PATH/solida/target/release/forma-mcp",
@@ -38,8 +55,8 @@ stop the server process. Example with a fixed root and a session journal:
 Which build answered: the MCP `initialize` reply carries `serverInfo.solida = {commit, kernel}`;
 `forma version --json` prints the same for the CLI. Check a server without any client:
 `python3 audit/mcp_smoke.py /ABS/PATH/solida/target/release/forma-mcp --expect-commit <commit>`
-(every line PASS, exit 0); `python3 audit/mcp_adversarial.py <same path>` runs the path, frame and
-limit checks.
+(every line PASS, exit 0); `python3 audit/mcp_adversarial.py <same path>` runs the path, frame,
+limit, cancel and budget checks.
 
 ## 2. Workers without MCP (a plain local model behind your own harness)
 
