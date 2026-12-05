@@ -2570,6 +2570,28 @@ const BOOL_FEATURE_RATIO: f64 = 32.0;
 /// Upper bound on normalized coordinates (keeps absolute tolerances far above f64 round-off).
 const BOOL_MAX_NORM_EXTENT: f64 = 1.0e6;
 
+/// Reject malformed public API inputs before triangulation/BVH indexing.
+/// This is structural validation, not a manifold or exactness certificate.
+fn validate_boolean_input(mesh: &PolyMesh) -> Result<(), String> {
+    if mesh.verts.iter().any(|v| !v.is_finite()) {
+        return Err("boolean input: non-finite vertex".into());
+    }
+    for face in &mesh.faces {
+        if face.verts.len() < 3 {
+            return Err("boolean input: face has fewer than three vertices".into());
+        }
+        for (i, &v) in face.verts.iter().enumerate() {
+            if v >= mesh.verts.len() {
+                return Err("boolean input: vertex index out of range".into());
+            }
+            if face.verts[..i].contains(&v) {
+                return Err("boolean input: repeated face vertex".into());
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn boolean_op(
     a: &PolyMesh,
     b: &PolyMesh,
@@ -2577,6 +2599,8 @@ pub fn boolean_op(
     b_name: Option<&str>,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
+    validate_boolean_input(a)?;
+    validate_boolean_input(b)?;
     let res = boolean_op_unchecked(a, b, op, b_name, op_id)?;
     if let Some(msg) = silent_noop_reason(a, b, op, &res) {
         return Err(msg);
@@ -3034,6 +3058,10 @@ pub fn boolean_batch(
     b_name: Option<&str>,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
+    validate_boolean_input(a)?;
+    for tool in tools {
+        validate_boolean_input(tool)?;
+    }
     if tools.is_empty() {
         return Ok(a.clone());
     }

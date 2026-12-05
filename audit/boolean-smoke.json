@@ -1,0 +1,166 @@
+[
+  {
+    "op": "add",
+    "code": "a = box(2,2,2) | add(cyl(0.7,3))",
+    "result": {
+      "ok": true,
+      "elapsed_ms": 28.4,
+      "parts": {
+        "a": {
+          "verts": 136,
+          "edges": 402,
+          "faces": 268,
+          "tris": 268,
+          "euler": 2,
+          "genus": 0,
+          "watertight": true,
+          "consistent_winding": true,
+          "non_manifold_edges": 0,
+          "non_manifold_verts": 0,
+          "boundary_edges": 0,
+          "degenerate_faces": 0,
+          "nan_verts": 0,
+          "components": 1,
+          "signed_volume": 9.529508124606489,
+          "volume": 9.529508124606489,
+          "surface_area": 28.391167886764414,
+          "bbox_min": [
+            -1,
+            -1,
+            -1.5
+          ],
+          "bbox_max": [
+            1,
+            1,
+            1.5
+          ],
+          "size": [
+            2,
+            2,
+            3
+          ],
+          "tags": {
+            "back": 2,
+            "bottom": 66,
+            "front": 2,
+            "left": 2,
+            "right": 2,
+            "side": 128,
+            "top": 66
+          }
+        }
+      },
+      "diff": "+a (vol=9.530)",
+      "warnings": [],
+      "text": "OK [28.40ms] parts=1\n- a: V=136 F=268 WT=ok NM=0 B=0 g=0 vol=9.530 bbox=[-1.00,-1.00,-1.50]..[1.00,1.00,1.50] size=[2.00,2.00,3.00]\n  tags: back(2) bottom(66) front(2) left(2) right(2) side(128) top(66)\ndiff: +a (vol=9.530)"
+    }
+  },
+  {
+    "op": "cut",
+    "code": "a = box(2,2,2) | cut(cyl(0.7,3))",
+    "result": {
+      "ok": true,
+      "elapsed_ms": 3.62,
+      "parts": {
+        "a": {
+          "verts": 72,
+          "edges": 216,
+          "faces": 144,
+          "tris": 144,
+          "euler": 0,
+          "genus": 1,
+          "watertight": true,
+          "consistent_winding": true,
+          "non_manifold_edges": 0,
+          "non_manifold_verts": 0,
+          "boundary_edges": 0,
+          "degenerate_faces": 0,
+          "nan_verts": 0,
+          "components": 1,
+          "signed_volume": 4.9409837507871,
+          "volume": 4.9409837507871,
+          "surface_area": 29.72331952431573,
+          "bbox_min": [
+            -1,
+            -1,
+            -1
+          ],
+          "bbox_max": [
+            1,
+            1,
+            1
+          ],
+          "size": [
+            2,
+            2,
+            2
+          ],
+          "tags": {
+            "back": 2,
+            "bottom": 36,
+            "front": 2,
+            "left": 2,
+            "right": 2,
+            "side": 64,
+            "top": 36
+          }
+        }
+      },
+      "diff": "+a (vol=4.941)",
+      "warnings": [],
+      "text": "OK [3.62ms] parts=1\n- a: V=72 F=144 WT=ok NM=0 B=0 g=1 vol=4.941 bbox=[-1.00,-1.00,-1.00]..[1.00,1.00,1.00] size=[2.00,2.00,2.00]\n  tags: back(2) bottom(36) front(2) left(2) right(2) side(64) top(36)\ndiff: +a (vol=4.941)"
+    }
+  },
+  {
+    "op": "intersect",
+    "code": "a = box(2,2,2) | intersect(cyl(0.7,3))",
+    "result": {
+      "ok": true,
+      "elapsed_ms": 1.96,
+      "parts": {
+        "a": {
+          "verts": 64,
+          "edges": 186,
+          "faces": 124,
+          "tris": 124,
+          "euler": 2,
+          "genus": 0,
+          "watertight": true,
+          "consistent_winding": true,
+          "non_manifold_edges": 0,
+          "non_manifold_verts": 0,
+          "boundary_edges": 0,
+          "degenerate_faces": 0,
+          "nan_verts": 0,
+          "components": 1,
+          "signed_volume": 3.0590162492128914,
+          "volume": 3.0590162492128914,
+          "surface_area": 11.84135202274152,
+          "bbox_min": [
+            -0.7,
+            -0.7,
+            -1
+          ],
+          "bbox_max": [
+            0.6999999999999998,
+            0.7,
+            1
+          ],
+          "size": [
+            1.4,
+            1.4,
+            2
+          ],
+          "tags": {
+            "bottom": 30,
+            "side": 64,
+            "top": 30
+          }
+        }
+      },
+      "diff": "+a (vol=3.059)",
+      "warnings": [],
+      "text": "OK [1.96ms] parts=1\n- a: V=64 F=124 WT=ok NM=0 B=0 g=0 vol=3.059 bbox=[-0.70,-0.70,-1.00]..[0.70,0.70,1.00] size=[1.40,1.40,2.00]\n  tags: bottom(30) side(64) top(30)\ndiff: +a (vol=3.059)"
+    }
+  }
+]

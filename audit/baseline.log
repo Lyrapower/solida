@@ -1,0 +1,6 @@
+PASS 1/5: JS/WASM ESM API (GLB/STEP/3MF/STL/OBJ/PNG/SVG + stateful tx)
+PASS 2/5: Edge / Cloudflare Workers / Browser API (WebAssembly.Module, Response, trap recovery, zero node:*)
+NOTE: scene has 2 objects, but exported/rendered only the last part because --scene was not set. Pass --scene to export/render all 2 objects together.
+PASS 3/5: CLI bin/forma.mjs (eval --strict, --unit mm, --scene, --view, exit codes, .glb/.png/.svg)
+PASS 4/5: SKILL.md (5/5 recipes verified on WASM CLI)
+PASS 5/5: MCP stdio server bin/forma-mcp.mjs (fused eval+out, auto-lint, inline hints, batch paths[], view, inspect(part+features), delta-first, staleness, --log)
