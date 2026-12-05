@@ -381,7 +381,8 @@ fn eval_part(src: &str) -> (Scene, MeshInvariants) {
 }
 
 /// A run of consecutive adds then cuts is evaluated as one boolean per run (exact kernel). The
-/// result must equal the analytic answer and the op counter must advance once per op, as before.
+/// result must equal the analytic answer piece by piece, and every face must carry the last
+/// op's id.
 #[test]
 fn batched_add_and_cut_runs_match_the_analytic_result() {
     if legacy() {
@@ -391,13 +392,62 @@ fn batched_add_and_cut_runs_match_the_analytic_result() {
         "p = box(1,1,1) | add(box(1,1,1), at=(0.5,0,0)) | add(box(1,1,1), at=(1,0,0))
   | cut(box(0.2,2,2), at=(0.25,0,0)) | cut(box(0.2,2,2), at=(1.0,0,0))",
     );
-    // x from -0.5 to 1.5 (volume 2), minus two slabs of width 0.2: three pieces, volume 1.6.
-    assert!(inv.is_valid_solid() && inv.components == 3, "{inv:?}");
-    assert!((inv.volume - 1.6).abs() < 1e-12, "{}", inv.volume);
+    // x from -0.5 to 1.5, minus the slabs [0.15,0.35] and [0.9,1.1]: three pieces.
+    assert!(inv.is_valid_solid(), "{inv:?}");
+    let c = components(s.get_part("p").expect("part p"));
+    assert_eq!(c.len(), 3, "{c:?}");
+    let mut pieces: Vec<(f64, f64, f64)> = c.iter().map(|(v, bb)| (bb.min.x, bb.max.x, *v)).collect();
+    pieces.sort_by(|a, b| a.0.total_cmp(&b.0));
+    for ((x0, x1, v), (e0, e1)) in pieces.iter().zip([(-0.5, 0.15), (0.35, 0.9), (1.1, 1.5)]) {
+        assert!((x0 - e0).abs() < 1e-12 && (x1 - e1).abs() < 1e-12, "piece x [{x0}, {x1}], want [{e0}, {e1}]");
+        assert!((v - (e1 - e0)).abs() < 1e-12, "piece [{e0}, {e1}]: volume {v}, want {}", e1 - e0);
+        assert!(*v > 0.0, "a piece is inside out");
+    }
     // Every face of the result carries the id of the last op.
     let next = s.next_op();
     let ids: std::collections::BTreeSet<u32> = s.get_part("p").expect("part p").faces.iter().map(|f| f.op_id).collect();
     assert_eq!(ids.into_iter().collect::<Vec<_>>(), vec![next - 1]);
+}
+
+/// Batched cuts that leave cavities, and batched adds that leave separate small solids, far from
+/// the origin and at mixed scale: an 8-unit cube at x = 1024 with two unit cavities, a 1/4 and a
+/// 1/64 cavity, plus two separate 1/64 cubes. Every coordinate is a power-of-two multiple, so
+/// each shell's volume and box is exact in f64; each shell is checked on its own, cavities by
+/// sign (inside-out shells have negative volume).
+#[test]
+fn batched_cavities_and_small_solids_far_from_origin_per_shell() {
+    if legacy() {
+        return;
+    }
+    let (s, inv) = eval_part(
+        "p = box(8,8,8) | move(1024,0,0)
+  | cut(box(1,1,1), at=(1022,0,0)) | cut(box(1,1,1), at=(1026,0,0))
+  | cut(box(0.25,0.25,0.25), at=(1024,0,0)) | cut(box(0.015625,0.015625,0.015625), at=(1024,2,2))
+  | add(box(0.015625,0.015625,0.015625), at=(1040,0,0)) | add(box(0.015625,0.015625,0.015625), at=(1040,2,0))",
+    );
+    assert!(inv.is_valid_solid(), "{inv:?}");
+    let c = components(s.get_part("p").expect("part p"));
+    let tiny = 0.015625f64.powi(3);
+    // (volume, bbox min x, bbox max x), sorted by |volume| like `components`.
+    let mut want = vec![
+        (-tiny, 1024.0 - 0.0078125, 1024.0 + 0.0078125),
+        (tiny, 1040.0 - 0.0078125, 1040.0 + 0.0078125),
+        (tiny, 1040.0 - 0.0078125, 1040.0 + 0.0078125),
+        (-0.015625, 1023.875, 1024.125),
+        (-1.0, 1021.5, 1022.5),
+        (-1.0, 1025.5, 1026.5),
+        (512.0, 1020.0, 1028.0),
+    ];
+    let mut got: Vec<(f64, f64, f64)> = c.iter().map(|(v, bb)| (*v, bb.min.x, bb.max.x)).collect();
+    let key = |t: &(f64, f64, f64)| (t.0.abs(), t.0.signum(), t.1);
+    got.sort_by(|a, b| key(a).partial_cmp(&key(b)).expect("finite"));
+    want.sort_by(|a, b| key(a).partial_cmp(&key(b)).expect("finite"));
+    assert_eq!(got.len(), want.len(), "shells: {got:?}");
+    for (g, w) in got.iter().zip(&want) {
+        assert!((g.0 - w.0).abs() <= 1e-15 * w.0.abs().max(1.0) && g.1 == w.1 && g.2 == w.2, "shell {g:?}, want {w:?}");
+    }
+    let total: f64 = want.iter().map(|w| w.0).sum();
+    assert!((inv.volume - total).abs() < 1e-9, "total {} want {total}", inv.volume);
 }
 
 /// Overlapping and coplanar tools in one run: the batched result equals the analytic one.
@@ -415,6 +465,15 @@ fn batched_run_with_overlapping_coplanar_tools_is_exact() {
     );
     assert!(inv.is_valid_solid() && inv.components == 1, "{inv:?}");
     assert!((inv.volume - 0.75).abs() < 1e-12, "{}", inv.volume);
+    let (_, s2) = eval(
+        true,
+        "p = box(1,1,1) | cut(box(0.2,2,0.5), at=(-0.2,0,0.25)) | cut(box(0.2,2,0.5), at=(-0.1,0,0.25))
+  | cut(box(0.2,2,0.5), at=(0.1,0,0.25))",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let c = components(s2.get_part("p").expect("part p"));
+    assert_eq!(c.len(), 1, "one shell, no cavity or stray skin: {c:?}");
+    assert!((c[0].0 - 0.75).abs() < 1e-12 && c[0].1.min.x == -0.5 && c[0].1.max.x == 0.5, "{c:?}");
 }
 
 /// A run in which no tool touches the part leaves it unchanged without error, and a run that
