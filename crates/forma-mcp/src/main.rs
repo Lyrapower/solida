@@ -243,7 +243,7 @@ impl Sandbox {
         // on macOS are the same place) and require it inside the root; the not-yet-existing rest
         // of the path is appended to that canonical prefix.
         let parent = joined.parent().map(Path::to_path_buf).unwrap_or_else(|| root.clone());
-        let mut anc = parent.clone();
+        let mut anc = parent;
         let mut rest: Vec<std::ffi::OsString> = Vec::new();
         while !anc.exists() {
             match (anc.file_name().map(|n| n.to_os_string()), anc.parent()) {
