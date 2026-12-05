@@ -1,8 +1,18 @@
 //! Exact boolean backend (solida): forma's meshes in, manifold-rust's exact kernel, forma's meshes out.
 //!
 //! manifold-rust (pure Rust port of Manifold, Apache-2.0) decides every orientation with exact,
-//! symbolically perturbed predicates, so coplanar, touching and coincident operands never need the
-//! legacy kernel's tolerance snapping or nudged retries, and the result never moves an input vertex.
+//! symbolically perturbed predicates, so coplanar, touching and coincident operands need no
+//! tolerance snapping or nudged retries inside the kernel. Its output coordinates are f64.
+//!
+//! Where coordinates can change, and by how much:
+//! - Coordinate weld (`weld_coordinates`): a tool coordinate within max(1e-12 x size, 4 ulp) of a
+//!   part coordinate on the same axis is moved onto it, never chained; the part's coordinates do
+//!   not move. Refused with an error if a tool face would flatten or turn over. Every move is
+//!   counted and surfaced as an eval warning.
+//! - Origin shift: operands are moved near the origin for the kernel and back; every input
+//!   coordinate that passes through comes back bit for bit, new vertices are rounded once.
+//! - Checks on the output (flap scan, strict second opinions) use a length tolerance of
+//!   1e-9 x part size; they decide, they do not move vertices.
 //!
 //! Per-face data rides through the kernel as Manifold's per-triangle `face_id`: each input triangle
 //! gets the index of its (tag set, lineage, material) record, A's records first, then B's. Every
@@ -99,22 +109,11 @@ fn to_meshgl(
     g
 }
 
-/// Coordinate weld across both operands, axis by axis: coordinate values closer than a weld
-/// distance are made identical (each run of such values takes its smallest member).
-///
-/// Decimal inputs that touch on paper often miss by an ulp in f64: `1.11 - 0.74` is
-/// `0.3700000000000001`, not `0.37`. The exact kernel would honour that 1e-16 gap and return two
-/// shells separated by it, which is not what the model meant and exports as doubled faces. The weld
-/// distance is `max(1e-12 x size, 4 ulp of the largest coordinate)`: far below any feature a model
-/// can describe (the near-contact audit cases are 1e-6 of the part) and far above decimal rounding.
-/// This is the only place where solida moves an input coordinate, and it moves it by at most that
-/// distance times the length of the run (runs longer than one step are rare and are reported by
-/// nothing, so keep the distance tiny).
-fn weld_coordinates(a: &mut MeshGL64, b: &mut MeshGL64) {
-    let np_a = (a.num_prop as usize).max(3);
-    let np_b = (b.num_prop as usize).max(3);
+/// Weld distance for one boolean: `max(1e-12 x size, 4 ulp of the largest coordinate)`.
+fn weld_distance(gs: &[&MeshGL64]) -> f64 {
     let (mut lo, mut hi, mut big) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3], 0.0f64);
-    for (g, np) in [(&*a, np_a), (&*b, np_b)] {
+    for g in gs {
+        let np = (g.num_prop as usize).max(3);
         for p in g.vert_properties.chunks_exact(np) {
             for k in 0..3 {
                 lo[k] = lo[k].min(p[k]);
@@ -125,38 +124,133 @@ fn weld_coordinates(a: &mut MeshGL64, b: &mut MeshGL64) {
     }
     let size = (0..3).map(|k| hi[k] - lo[k]).fold(0.0f64, f64::max);
     if !(size.is_finite() && size > 0.0) {
-        return;
+        return 0.0;
     }
-    let tol = (1e-12 * size).max(4.0 * f64::EPSILON * big);
+    (1e-12 * size).max(4.0 * f64::EPSILON * big)
+}
+
+/// What the coordinate weld did over one evaluation: coordinates moved and the largest move.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WeldReport {
+    pub moved: usize,
+    pub max_shift: f64,
+}
+
+thread_local! {
+    static WELD_LOG: std::cell::Cell<WeldReport> = const { std::cell::Cell::new(WeldReport { moved: 0, max_shift: 0.0 }) };
+}
+
+/// Returns and clears what the coordinate weld did since the last call (this thread).
+pub fn take_weld_report() -> WeldReport {
+    WELD_LOG.with(|c| c.replace(WeldReport::default()))
+}
+
+/// Coordinate weld, axis by axis. A coordinate of the tool `b` that lies within the weld distance
+/// of a coordinate of the part `a` (on the same axis) is moved onto the nearest such value. Only
+/// tool coordinates move, each by at most the weld distance, and never in a chain: the targets
+/// are A's own values, which do not move.
+///
+/// Why: decimal inputs that touch on paper often miss by an ulp in f64 (`1.11 - 0.74` is
+/// `0.3700000000000001`). The exact kernel would keep that 1e-16 gap and return two shells
+/// separated by it. The weld distance is `max(1e-12 x size, 4 ulp of the largest coordinate)`.
+///
+/// Contract: if the weld would merge two different coordinates of the tool (a tool feature
+/// thinner than the weld distance next to a part face), the boolean fails with an error instead
+/// of changing the tool's shape. Every move is counted in [`take_weld_report`].
+fn weld_coordinates(a: &MeshGL64, b: &mut MeshGL64) -> Result<(), String> {
+    let tol = weld_distance(&[a, &*b]);
+    if tol <= 0.0 {
+        return Ok(());
+    }
+    let np_a = (a.num_prop as usize).max(3);
+    let np_b = (b.num_prop as usize).max(3);
+    let mut report = WeldReport::default();
+    let before = b.vert_properties.clone();
     for k in 0..3 {
-        let mut vals: Vec<f64> = Vec::new();
-        for (g, np) in [(&*a, np_a), (&*b, np_b)] {
-            vals.extend(g.vert_properties.chunks_exact(np).map(|p| p[k]));
-        }
-        vals.sort_by(f64::total_cmp);
-        vals.dedup();
+        let mut av: Vec<f64> = a.vert_properties.chunks_exact(np_a).map(|p| p[k]).collect();
+        av.sort_by(f64::total_cmp);
+        av.dedup();
+        let mut bv: Vec<f64> = b.vert_properties.chunks_exact(np_b).map(|p| p[k]).collect();
+        bv.sort_by(f64::total_cmp);
+        bv.dedup();
         let mut map: std::collections::HashMap<u64, f64> = std::collections::HashMap::new();
-        let mut rep = f64::NAN;
-        let mut prev = f64::NAN;
-        for &v in &vals {
-            if prev.is_nan() || v - prev > tol {
-                rep = v;
-            } else if v != rep {
-                map.insert(v.to_bits(), rep);
+        for &v in &bv {
+            let i = av.partition_point(|&x| x < v);
+            let near = [i.checked_sub(1), Some(i)]
+                .into_iter()
+                .flatten()
+                .filter_map(|j| av.get(j).copied())
+                .filter(|&x| (x - v).abs() <= tol)
+                .min_by(|x, y| (x - v).abs().total_cmp(&(y - v).abs()));
+            if let Some(t) = near {
+                if t != v {
+                    map.insert(v.to_bits(), t);
+                }
             }
-            prev = v;
         }
         if map.is_empty() {
             continue;
         }
-        for (g, np) in [(&mut *a, np_a), (&mut *b, np_b)] {
-            for p in g.vert_properties.chunks_exact_mut(np) {
-                if let Some(&r) = map.get(&p[k].to_bits()) {
-                    p[k] = r;
-                }
+        for p in b.vert_properties.chunks_exact_mut(np_b) {
+            if let Some(&t) = map.get(&p[k].to_bits()) {
+                report.moved += 1;
+                report.max_shift = report.max_shift.max((t - p[k]).abs());
+                p[k] = t;
             }
         }
     }
+    if report.moved > 0 {
+        // Contract: the weld closes gaps between tool and part; it must not change the tool's own
+        // shape beyond moving vertices by the weld distance. A tool triangle that the moves make
+        // degenerate or turn over means a tool feature thinner than the weld distance: refuse and
+        // leave the tool as it was.
+        let p = |v: &[f64], i: u64| {
+            let o = i as usize * np_b;
+            [v[o], v[o + 1], v[o + 2]]
+        };
+        let normal = |v: &[f64], t: &[u64]| {
+            let (p0, p1, p2) = (p(v, t[0]), p(v, t[1]), p(v, t[2]));
+            let (u, w) = (
+                [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]],
+                [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]],
+            );
+            [
+                u[1] * w[2] - u[2] * w[1],
+                u[2] * w[0] - u[0] * w[2],
+                u[0] * w[1] - u[1] * w[0],
+            ]
+        };
+        for t in b.tri_verts.chunks_exact(3) {
+            if t.iter().all(|&i| {
+                let o = i as usize * np_b;
+                before[o..o + 3] == b.vert_properties[o..o + 3]
+            }) {
+                continue;
+            }
+            let (n0, n1) = (normal(&before, t), normal(&b.vert_properties, t));
+            let l0 = (n0[0] * n0[0] + n0[1] * n0[1] + n0[2] * n0[2]).sqrt();
+            if l0 == 0.0 {
+                continue; // degenerate before the weld: not the weld's doing
+            }
+            let dot = n0[0] * n1[0] + n0[1] * n1[1] + n0[2] * n1[2];
+            if dot <= 1e-6 * l0 * l0 {
+                let c = p(&before, t[0]);
+                b.vert_properties = before;
+                return Err(format!(
+                    "boolean: welding the tool onto the part (weld distance {tol:.1e}) would flatten or turn over a tool face near ({:.6}, {:.6}, {:.6}); the tool has a feature thinner than the weld distance there. Refusing to change its shape (make the feature thicker, or move the tool)",
+                    c[0], c[1], c[2]
+                ));
+            }
+        }
+        WELD_LOG.with(|c| {
+            let r = c.get();
+            c.set(WeldReport {
+                moved: r.moved + report.moved,
+                max_shift: r.max_shift.max(report.max_shift),
+            });
+        });
+    }
+    Ok(())
 }
 
 /// Import strictly; if forma handed over a mesh whose vertices are duplicated at seams, weld exactly
@@ -232,7 +326,18 @@ pub(crate) fn boolean_exact(
     let ids = Manifold::reserve_ids(2);
     let mut ga = to_meshgl(a, None, &[], &mut tag_table, &mut recs, ids);
     let mut gb = to_meshgl(b, b_tag, &b_mat_remap, &mut tag_table, &mut recs, ids + 1);
-    weld_coordinates(&mut ga, &mut gb);
+    weld_coordinates(&ga, &mut gb)?;
+    // Work near the origin. The kernel's own precision (its epsilon) scales with the largest
+    // coordinate magnitude, not with the part's size, so a 1e-9 feature at x = 1000 would sit at
+    // its precision limit. Shifting both operands by the same vector keeps every coincidence and
+    // contact (equal inputs stay equal) and makes the result independent of where the part is.
+    let shift = soup_centre(&[&ga, &gb]);
+    // Shifted value -> input value, per axis, so that every input coordinate comes back bit for
+    // bit (x - c + c is not always x in floating point). Only new vertices are rounded on the way
+    // back.
+    let restore = restore_maps(&[&ga, &gb], shift);
+    shift_soup(&mut ga, shift, -1.0);
+    shift_soup(&mut gb, shift, -1.0);
     let plane_size = soup_size(&ga).max(soup_size(&gb));
     let shared = shared_planes(&ga, &gb, plane_size);
     let ma = import(&ga)?;
@@ -263,6 +368,7 @@ pub(crate) fn boolean_exact(
         }
         out = rb.get_mesh_gl64(-1);
     }
+    unshift_exact(&mut out, shift, &restore);
     let np = out.num_prop as usize;
     let mut m = PolyMesh::new();
     let nv = out.vert_properties.len() / np.max(1);
@@ -289,7 +395,7 @@ pub(crate) fn boolean_exact(
         }
         m.faces.push(f);
     }
-    drop_zero_volume_shells(&mut m);
+    let _ = drop_zero_volume_shells(&mut m);
     m.materials = merged_mats;
     m.smooth_angle_deg = a.smooth_angle_deg;
     m.weighted_normals = a.weighted_normals;
@@ -468,6 +574,70 @@ fn soup_has_crossing(pos: &[V3], tris: &[[usize; 3]]) -> bool {
     false
 }
 
+/// Centre of the bounding box of several soups (zero for an empty or non-finite one).
+fn soup_centre(gs: &[&MeshGL64]) -> [f64; 3] {
+    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
+    for g in gs {
+        let np = (g.num_prop as usize).max(3);
+        for p in g.vert_properties.chunks_exact(np) {
+            for k in 0..3 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+    }
+    let mut c = [0.0; 3];
+    for k in 0..3 {
+        let v = 0.5 * (lo[k] + hi[k]);
+        c[k] = if v.is_finite() { v } else { 0.0 };
+    }
+    c
+}
+
+type RestoreMaps = [std::collections::HashMap<u64, f64>; 3];
+
+fn restore_maps(gs: &[&MeshGL64], c: [f64; 3]) -> RestoreMaps {
+    let mut maps: RestoreMaps = Default::default();
+    if c == [0.0; 3] {
+        return maps;
+    }
+    for g in gs {
+        let np = (g.num_prop as usize).max(3);
+        for p in g.vert_properties.chunks_exact(np) {
+            for k in 0..3 {
+                maps[k].insert((p[k] - c[k]).to_bits(), p[k]);
+            }
+        }
+    }
+    maps
+}
+
+/// Move the kernel's output back by `+c`. A coordinate equal (bit for bit) to a shifted input
+/// coordinate gets that input value back exactly; only new vertices are rounded.
+fn unshift_exact(g: &mut MeshGL64, c: [f64; 3], maps: &RestoreMaps) {
+    if c == [0.0; 3] {
+        return;
+    }
+    let np = (g.num_prop as usize).max(3);
+    for p in g.vert_properties.chunks_exact_mut(np) {
+        for k in 0..3 {
+            p[k] = maps[k].get(&p[k].to_bits()).copied().unwrap_or(p[k] + c[k]);
+        }
+    }
+}
+
+fn shift_soup(g: &mut MeshGL64, c: [f64; 3], sign: f64) {
+    if c == [0.0; 3] {
+        return;
+    }
+    let np = (g.num_prop as usize).max(3);
+    for p in g.vert_properties.chunks_exact_mut(np) {
+        for k in 0..3 {
+            p[k] += sign * c[k];
+        }
+    }
+}
+
 fn soup_size(g: &MeshGL64) -> f64 {
     let np = (g.num_prop as usize).max(3);
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
@@ -569,21 +739,28 @@ fn flap_in_planes(g: &MeshGL64, planes: &std::collections::HashSet<PlaneKey>, si
 
 /// Operands that only touch can leave a zero-thickness skin (two coincident, opposite faces) in
 /// the kernel's output, e.g. the intersection of two boxes that share one face. It encloses no
-/// volume, so it is not part of the solid: drop every shell whose enclosed volume is zero.
-/// Inside-out cavity shells have negative volume and are kept.
-fn drop_zero_volume_shells(m: &mut PolyMesh) {
+/// volume, so it is not part of the solid and is dropped.
+///
+/// The test is per shell and needs no scale of the model: the shell's signed volume is the sum of
+/// the tetrahedra from its own centre to its triangles; for a skin the terms cancel to rounding
+/// (|sum| <= 1e-12 x sum of |terms|), for any real solid or cavity, however small or thin, they
+/// do not. So a tiny separate solid or a tiny cavity is kept. Returns whether anything was dropped.
+fn drop_zero_volume_shells(m: &mut PolyMesh) -> bool {
     if m.faces.is_empty() {
-        return;
+        return false;
     }
     let sh = shells(m);
-    let bb = m.aabb().size();
-    let scale = bb.x.max(bb.y).max(bb.z).max(1e-300);
-    let tiny = 1e-12 * scale * scale * scale;
-    let centre = m.aabb().center();
     let mut keep = vec![true; m.faces.len()];
     let mut dropped = false;
     for faces in &sh {
-        let mut vol = 0.0;
+        let mut bb = crate::math::Aabb::empty();
+        for &fi in faces {
+            for &v in &m.faces[fi].verts {
+                bb.include(m.verts[v]);
+            }
+        }
+        let centre = bb.center();
+        let (mut vol, mut abs_sum) = (0.0f64, 0.0f64);
         for &fi in faces {
             let f = &m.faces[fi];
             let p0 = m.verts[f.verts[0]] - centre;
@@ -592,10 +769,12 @@ fn drop_zero_volume_shells(m: &mut PolyMesh) {
                     m.verts[f.verts[k]] - centre,
                     m.verts[f.verts[k + 1]] - centre,
                 );
-                vol += p0.dot(p1.cross(p2)) / 6.0;
+                let t = p0.dot(p1.cross(p2)) / 6.0;
+                vol += t;
+                abs_sum += t.abs();
             }
         }
-        if vol.abs() <= tiny {
+        if vol.abs() <= 1e-12 * abs_sum {
             dropped = true;
             for &fi in faces {
                 keep[fi] = false;
@@ -607,6 +786,7 @@ fn drop_zero_volume_shells(m: &mut PolyMesh) {
         m.faces.retain(|_| *k.next().unwrap_or(&true));
         m.compact_unused_verts();
     }
+    dropped
 }
 
 /// Connected shells of `m` by shared vertex index (faces that share a vertex are in one shell).
@@ -678,18 +858,15 @@ pub(crate) fn components_overlap_exact(m: &PolyMesh) -> Option<bool> {
             solids.push(s);
         }
     }
-    let scale = {
-        let bb = m.aabb().size();
-        bb.x.max(bb.y).max(bb.z).max(1e-300)
-    };
-    let tiny = 1e-12 * scale * scale * scale;
+    // Thresholds are relative to the smaller of the two shells, never to the whole model, so an
+    // overlap between two small shells next to a large one is still seen.
     for i in 0..solids.len() {
         for j in i + 1..solids.len() {
             let v = solids[i].intersection(&solids[j]);
             if v.status() != MfError::NoError {
                 return None;
             }
-            if v.volume() > tiny {
+            if v.volume() > 1e-9 * solids[i].volume().min(solids[j].volume()) {
                 return Some(true);
             }
             // Zero volume but a shared patch of face (two solids pressed face to face): the
@@ -700,7 +877,7 @@ pub(crate) fn components_overlap_exact(m: &PolyMesh) -> Option<bool> {
                 return None;
             }
             let lost = solids[i].surface_area() + solids[j].surface_area() - u.surface_area();
-            if lost > 1e-9 * scale * scale {
+            if lost > 1e-9 * solids[i].surface_area().min(solids[j].surface_area()) {
                 return Some(true);
             }
         }
@@ -728,4 +905,208 @@ pub(crate) fn self_intersects_exact(m: &PolyMesh) -> Option<bool> {
         }
     }
     Some(soup_has_crossing(&pos, &tris))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::math::Vec3;
+    use crate::primitives::make_box;
+
+    fn gl(vals: &[[f64; 3]]) -> MeshGL64 {
+        MeshGL64 {
+            num_prop: 3,
+            vert_properties: vals.iter().flatten().copied().collect(),
+            ..Default::default()
+        }
+    }
+
+    fn xs(g: &MeshGL64) -> Vec<f64> {
+        g.vert_properties.chunks_exact(3).map(|p| p[0]).collect()
+    }
+
+    /// Size 10 (so the weld distance is 1e-11). Tool values 0.6, 1.2 and 1.8 weld distances from
+    /// the part's 0: only the first is within reach. A chained weld would have moved all three.
+    #[test]
+    fn weld_does_not_chain() {
+        let t = 1e-11;
+        let a = gl(&[[0.0, 0.0, 0.0], [10.0, 10.0, 10.0]]);
+        let mut b = gl(&[
+            [0.6 * t, 1.0, 1.0],
+            [5.0 + 1.2 * t, 2.0, 2.0],
+            [7.0 + 1.8 * t, 3.0, 3.0],
+        ]);
+        let _ = take_weld_report();
+        weld_coordinates(&a, &mut b).unwrap();
+        assert_eq!(xs(&b), vec![0.0, 5.0 + 1.2 * t, 7.0 + 1.8 * t]);
+        let r = take_weld_report();
+        assert_eq!(r.moved, 1);
+        assert!((r.max_shift - 0.6 * t).abs() < 1e-24);
+    }
+
+    /// A tool sliver thinner than the weld distance lying across a part plane: welding both of
+    /// its edges onto the plane would flatten it, so the weld refuses and leaves the tool alone.
+    #[test]
+    fn weld_refuses_to_collapse_a_tool_feature() {
+        let t = 1e-11;
+        let a = gl(&[[0.0, 0.0, 0.0], [10.0, 10.0, 10.0]]);
+        let mut b = gl(&[
+            [-0.3 * t, 1.0, 1.0],
+            [0.4 * t, 1.0, 1.0],
+            [0.4 * t, 2.0, 1.0],
+        ]);
+        b.tri_verts = vec![0, 1, 2];
+        let before = b.vert_properties.clone();
+        assert!(weld_coordinates(&a, &mut b).is_err());
+        assert_eq!(
+            b.vert_properties, before,
+            "a refused weld must not change the tool"
+        );
+        // Two different tool coordinates landing on one plane is fine when no tool face flattens.
+        let mut ok = gl(&[[0.2 * t, 1.0, 1.0], [0.7 * t, 1.0, 2.0], [3.0, 3.0, 3.0]]);
+        ok.tri_verts = vec![0, 2, 1];
+        assert!(weld_coordinates(&a, &mut ok).is_ok());
+    }
+
+    /// Far from the origin the ulp term sets the distance (4 ulp of the largest coordinate).
+    /// Tool coordinates 10 and 20 ulp below a part face stay where they are (beyond reach); a
+    /// tool sliver 2 to 3 ulp under it would be flattened onto it, so the weld refuses.
+    #[test]
+    fn weld_far_from_origin_keeps_or_refuses_never_silently_closes() {
+        let down = |x: f64, n: u64| f64::from_bits(x.to_bits() - n);
+        for x0 in [1e6f64, 1e7, 1e9] {
+            let face = x0 + 0.004;
+            let a = gl(&[[x0, 0.0, 0.0], [face, 0.004, 0.004]]);
+            let mut far = gl(&[
+                [down(face, 10), 0.0, 0.0],
+                [down(face, 20), 1e-3, 1e-3],
+                [x0 + 0.01, 0.004, 0.004],
+            ]);
+            let before = far.vert_properties.clone();
+            assert!(weld_coordinates(&a, &mut far).is_ok());
+            assert_eq!(
+                far.vert_properties, before,
+                "x0={x0}: tool coordinates out of reach must not move"
+            );
+            // A sliver 2..3 ulp thick under the face: welding would flatten it, so the weld refuses.
+            let mut close = gl(&[
+                [down(face, 3), 0.0, 0.0],
+                [down(face, 2), 0.0, 0.0],
+                [down(face, 2), 1e-3, 0.0],
+            ]);
+            close.tri_verts = vec![0, 1, 2];
+            assert!(
+                weld_coordinates(&a, &mut close).is_err(),
+                "x0={x0}: must refuse to flatten a tool face"
+            );
+        }
+    }
+
+    fn shells_of(m: &PolyMesh) -> usize {
+        shells(m).len()
+    }
+
+    /// A tiny separate solid next to a large one, and a tiny cavity inside it, are real geometry.
+    #[test]
+    fn tiny_solid_and_tiny_cavity_are_not_dropped() {
+        let mut m = make_box(10.0, 10.0, 10.0, 1);
+        let mut tiny = make_box(1e-4, 1e-4, 1e-4, 2);
+        tiny.translate(Vec3::new(20.0, 0.0, 0.0));
+        m.append_mesh(&tiny);
+        let mut cavity = make_box(1e-4, 1e-4, 1e-4, 3);
+        cavity.flip_winding();
+        m.append_mesh(&cavity);
+        assert_eq!(shells_of(&m), 3);
+        assert!(!drop_zero_volume_shells(&mut m));
+        assert_eq!(shells_of(&m), 3);
+    }
+
+    /// A zero-thickness skin (two coincident, opposite squares) is dropped; the solid next to it stays.
+    #[test]
+    fn coincident_skin_is_dropped_solid_kept() {
+        let mut m = make_box(1.0, 1.0, 1.0, 1);
+        let base = m.verts.len();
+        for p in [
+            [2.0, 0.0, 0.0],
+            [3.0, 0.0, 0.0],
+            [3.0, 1.0, 0.0],
+            [2.0, 1.0, 0.0],
+        ] {
+            m.verts.push(Vec3::new(p[0], p[1], p[2]));
+        }
+        m.faces.push(Face::new(
+            smallvec![base, base + 1, base + 2, base + 3],
+            9,
+            0,
+        ));
+        m.faces.push(Face::new(
+            smallvec![base + 3, base + 2, base + 1, base],
+            9,
+            0,
+        ));
+        assert!(drop_zero_volume_shells(&mut m));
+        assert_eq!(m.faces.len(), make_box(1.0, 1.0, 1.0, 1).faces.len());
+    }
+
+    /// Two small overlapping cubes far from a large one: the overlap is found (the old threshold,
+    /// relative to the whole model, missed it). Sizes are powers of two so that "pressed face to
+    /// face" is exact in f64.
+    #[test]
+    fn small_overlap_next_to_a_large_shell_is_found() {
+        let e = 1.0 / 1024.0;
+        let cube = |id: u32, x: f64| {
+            let mut c = make_box(e, e, e, id);
+            c.translate(Vec3::new(x, 0.0, 0.0));
+            c
+        };
+        let scene = |x2: f64| {
+            let mut m = make_box(100.0, 100.0, 100.0, 1);
+            m.append_mesh(&cube(2, 200.0));
+            m.append_mesh(&cube(3, x2));
+            m
+        };
+        assert_eq!(
+            components_overlap_exact(&scene(200.0 + e / 2.0)),
+            Some(true),
+            "overlapping"
+        );
+        assert_eq!(
+            components_overlap_exact(&scene(200.0 + e)),
+            Some(true),
+            "pressed face to face"
+        );
+        assert_eq!(
+            components_overlap_exact(&scene(200.0 + 2.0 * e)),
+            Some(false),
+            "apart"
+        );
+    }
+}
+
+#[cfg(test)]
+mod shift_tests {
+    use crate::boolean::{boolean_op, BoolOp};
+    use crate::math::Vec3;
+    use crate::primitives::make_box;
+
+    /// Far from the origin, a cut through a box keeps every untouched input vertex bit for bit.
+    #[test]
+    fn origin_shift_returns_input_coordinates_exactly() {
+        if !super::use_exact() {
+            return; // the legacy kernel snaps vertices; this pins the exact kernel
+        }
+        let mut a = make_box(1.0, 1.0, 1.0, 1);
+        a.translate(Vec3::new(1234.567, -98.7654321, 0.1));
+        let mut b = make_box(0.3, 2.0, 2.0, 2);
+        b.translate(Vec3::new(1234.567 + 0.5, -98.7654321, 0.1));
+        let r = boolean_op(&a, &b, BoolOp::Difference, None, 3).unwrap();
+        let bits = |v: &Vec3| (v.x.to_bits(), v.y.to_bits(), v.z.to_bits());
+        let inputs: std::collections::HashSet<_> =
+            a.verts.iter().chain(&b.verts).map(bits).collect();
+        // The four corners of a's far face (x = min) survive the cut untouched.
+        let xmin = a.verts.iter().map(|v| v.x).fold(f64::INFINITY, f64::min);
+        let kept: Vec<_> = r.verts.iter().filter(|v| v.x == xmin).collect();
+        assert_eq!(kept.len(), 4);
+        assert!(kept.iter().all(|v| inputs.contains(&bits(v))));
+    }
 }

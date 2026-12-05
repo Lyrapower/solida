@@ -249,3 +249,125 @@ fn attached_zero_thickness_skin_is_removed() {
         inv.surface_area
     );
 }
+
+/// Connected shells of a part (faces sharing a vertex), each with its signed volume (relative to
+/// its own centre) and bounding box. Independent of the kernel's own shell code.
+fn components(m: &forma_core::PolyMesh) -> Vec<(f64, forma_core::math::Aabb)> {
+    let mut parent: Vec<usize> = (0..m.verts.len()).collect();
+    fn find(p: &mut [usize], mut x: usize) -> usize {
+        while p[x] != x {
+            p[x] = p[p[x]];
+            x = p[x];
+        }
+        x
+    }
+    for f in &m.faces {
+        for w in f.verts.windows(2) {
+            let (a, b) = (find(&mut parent, w[0]), find(&mut parent, w[1]));
+            parent[a] = b;
+        }
+    }
+    let mut groups: std::collections::BTreeMap<usize, Vec<usize>> = Default::default();
+    for (fi, f) in m.faces.iter().enumerate() {
+        let r = find(&mut parent, f.verts[0]);
+        groups.entry(r).or_default().push(fi);
+    }
+    let mut out: Vec<(f64, forma_core::math::Aabb)> = groups
+        .values()
+        .map(|faces| {
+            let mut bb = forma_core::math::Aabb::empty();
+            for &fi in faces {
+                for &v in &m.faces[fi].verts {
+                    bb.include(m.verts[v]);
+                }
+            }
+            let c = bb.center();
+            let mut vol = 0.0;
+            for &fi in faces {
+                for [a, b, d] in m.triangulate_face(fi) {
+                    let (p0, p1, p2) = (m.verts[a] - c, m.verts[b] - c, m.verts[d] - c);
+                    vol += p0.dot(p1.cross(p2)) / 6.0;
+                }
+            }
+            (vol, bb)
+        })
+        .collect();
+    out.sort_by(|x, y| x.0.abs().total_cmp(&y.0.abs()));
+    out
+}
+
+/// A small separate solid next to a large part, and a small cavity inside it, are real geometry.
+/// Before the per-shell skin test both were deleted as "zero volume" (threshold 1e-12 x the whole
+/// model's size cubed). Checked per component: count, volume and bounding box.
+#[test]
+fn small_separate_solid_and_small_cavity_survive_booleans() {
+    if legacy() {
+        return;
+    }
+    let (_, s) = eval(
+        true,
+        "p = box(10,10,10) | add(box(0.0001,0.0001,0.0001), at=(20,0,0))",
+    )
+    .unwrap_or_else(|e| panic!("{e}"));
+    let c = components(s.get_part("p").unwrap());
+    assert_eq!(c.len(), 2);
+    assert!(
+        (c[0].0 - 1e-12).abs() < 1e-20,
+        "small solid volume {}",
+        c[0].0
+    );
+    assert!(
+        (c[0].1.min.x - 19.99995).abs() < 1e-12 && (c[0].1.max.x - 20.00005).abs() < 1e-12,
+        "{:?}",
+        c[0].1
+    );
+    assert!((c[1].0 - 1000.0).abs() < 1e-9);
+
+    let (_, s) = eval(true, "p = box(10,10,10) | cut(box(0.0001,0.0001,0.0001))")
+        .unwrap_or_else(|e| panic!("{e}"));
+    let c = components(s.get_part("p").unwrap());
+    assert_eq!(c.len(), 2, "outer shell + cavity");
+    assert!(
+        (c[0].0 + 1e-12).abs() < 1e-20,
+        "cavity volume {} (negative: inside-out shell)",
+        c[0].0
+    );
+    assert!((c[0].1.max.x - 0.00005).abs() < 1e-15, "{:?}", c[0].1);
+}
+
+/// The analytic cube matrix far from the origin: moved by 1000 the answers are unchanged; at
+/// 1e7, where the weld distance (4 ulp) exceeds the 1e-9 slab of the half-width 0.001 case, the
+/// boolean must refuse or keep the slab, never silently weld it shut.
+#[test]
+fn cube_matrix_away_from_the_origin() {
+    if legacy() {
+        return;
+    }
+    for x0 in [1000.0f64, 1e7] {
+        for s in [0.001f64, 1.0] {
+            let d = 1.999999f64;
+            let ov = (2.0 - d) * 4.0 * s.powi(3);
+            let src = format!(
+                "a = box({w},{w},{w}) | move({x0},0,0) | intersect(box({w},{w},{w}) | move({m},0,0))",
+                w = 2.0 * s,
+                m = x0 + d * s
+            );
+            match eval(false, &src) {
+                Ok((obs, sc)) => {
+                    let v = vol(&sc, "a");
+                    // Either the slab is there with its volume (within float resolution at x0) or
+                    // the run failed loudly; an ok run with the slab gone is the forbidden case.
+                    let res = 4.0 * f64::EPSILON * (x0 + 2.0 * s) * 4.0 * s * s;
+                    assert!(
+                        obs.ok && (v - ov).abs() <= res.max(1e-6 * ov),
+                        "x0={x0} s={s}: slab {ov}, got {v}"
+                    );
+                }
+                Err(e) => assert!(
+                    x0 >= 1e7 && e.contains("weld distance"),
+                    "x0={x0} s={s}: {e}"
+                ),
+            }
+        }
+    }
+}

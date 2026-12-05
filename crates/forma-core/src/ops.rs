@@ -25,11 +25,15 @@ pub fn extrude_faces(
     if selected.is_empty() {
         return Err("extrude: face selector matched 0 faces".into());
     }
+    // Floating-point sums over the selection run in face order: summing in HashSet order
+    // (random per run) made the offset, and so every new vertex, differ by an ulp between runs.
+    let mut ordered: Vec<usize> = selected.iter().copied().collect();
+    ordered.sort_unstable();
     let avg_normal = if let Some(d) = dir {
         d.normalized()
     } else {
         let mut s = Vec3::ZERO;
-        for &fi in &selected {
+        for &fi in &ordered {
             s += mesh.face_normal(fi);
         }
         s.normalized()
@@ -46,7 +50,7 @@ pub fn extrude_faces(
     // stitching walls: they would fold back through the solid and the moved cap would pass
     // through it. It is a pocket: subtract the swept prism from the part instead.
     let mut own_normal = Vec3::ZERO;
-    for &fi in &selected {
+    for &fi in &ordered {
         own_normal += mesh.face_normal(fi) * mesh.face_area(fi);
     }
     if offset.dot(own_normal) < 0.0 {

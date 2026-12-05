@@ -28,6 +28,7 @@ use std::f64::consts::PI;
 const PLANE_EPS: f64 = 1e-7;
 
 mod exact;
+pub use exact::{take_weld_report, WeldReport};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoolOp {
