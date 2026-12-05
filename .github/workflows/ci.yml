@@ -88,6 +88,11 @@ jobs:
           python3 -m unittest audit/test_export_observations.py -v
       - name: Build the native CLI
         run: cargo build --locked --release -p forma-cli
+      - name: Tangency cases (exact kernel must pass; legacy shown for comparison)
+        run: |
+          cd audit/tangency
+          python3 -B -m unittest -v
+          python3 -B run_cases.py ../../target/release/forma --json tangency-results.json
       - name: Export the 63-case matrix (kernel level) and enforce the gate
         run: |
           python3 -I audit/export_observations.py target/release/forma kernel obs-kernel.json

@@ -1,0 +1,2 @@
+# Two equal coaxial cylinders overlapping along z
+p = cyl(1, 2, segs=64) | add(cyl(1, 2, segs=64), at=(0,0,1))
