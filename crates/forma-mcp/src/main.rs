@@ -615,7 +615,14 @@ fn main() {
                 "result": {
                     "protocolVersion": "2024-11-05",
                     "capabilities": { "tools": {} },
-                    "serverInfo": { "name": "forma-mcp", "version": env!("CARGO_PKG_VERSION") }
+                    "serverInfo": {
+                        "name": "forma-mcp",
+                        "version": env!("CARGO_PKG_VERSION"),
+                        "solida": {
+                            "commit": forma_core::build_info::COMMIT,
+                            "kernel": forma_core::build_info::kernel()
+                        }
+                    }
                 }
             }),
             "ping" => json!({ "jsonrpc": "2.0", "id": id, "result": {} }),

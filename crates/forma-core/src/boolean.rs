@@ -2595,6 +2595,12 @@ fn validate_boolean_input(mesh: &PolyMesh) -> Result<(), String> {
     Ok(())
 }
 
+/// True when booleans run on the exact kernel (the default; `SOLIDA_BOOLEAN=legacy` turns it off
+/// on native builds).
+pub fn exact_kernel_active() -> bool {
+    exact::use_exact()
+}
+
 pub fn boolean_op(
     a: &PolyMesh,
     b: &PolyMesh,

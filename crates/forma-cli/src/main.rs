@@ -67,7 +67,15 @@ fn main() {
 
     match args[0].as_str() {
         "version" | "--version" | "-V" => {
-            println!("forma {VERSION}");
+            if args.get(1).map(String::as_str) == Some("--json") {
+                println!("{}", forma_core::build_info::json());
+            } else {
+                println!(
+                    "forma {VERSION} (solida {}; boolean kernel: {})",
+                    forma_core::build_info::COMMIT,
+                    forma_core::build_info::kernel()
+                );
+            }
             return;
         }
         "spec" => {
