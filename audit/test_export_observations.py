@@ -4,7 +4,7 @@ the exporter must exit non-zero, name the problem, and leave no observation file
 Run: python3 -m unittest audit/test_export_observations.py -v   (from the repo root)
 Optional: SOLIDA_BIN=target/release/forma also runs the real engine end to end.
 """
-import json, os, subprocess, sys, tempfile, textwrap, unittest
+import json, os, subprocess, sys, tempfile, textwrap, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXPORTER = os.path.join(HERE, "export_observations.py")
@@ -47,6 +47,41 @@ FAKE = textwrap.dedent(r'''
         print(json.dumps({"ok": False, "error": "boom"})); sys.exit(1)
     if mode == "timeout":
         time.sleep(5); print(json.dumps(good)); sys.exit(0)
+    pidfile = os.environ.get("FAKE_PIDFILE")
+    if pidfile:
+        with open(pidfile, "a") as f:
+            f.write(f"{os.getpid()}\n")
+    if mode == "stream_forever":
+        # Never stops writing: the exporter must stop it at the cap, not wait for it to finish.
+        chunk = "x" * 65536
+        while True:
+            sys.stdout.write(chunk); sys.stdout.flush()
+    if mode == "huge_stderr":
+        chunk = "e" * 65536
+        while True:
+            sys.stderr.write(chunk); sys.stderr.flush()
+    if mode == "multibyte_oversized":
+        # 400,000 characters but 1.2 MB of UTF-8: the cap is in bytes.
+        sys.stdout.write(json.dumps({"ok": True, "parts": {"a": {"volume": 1.0}}, "text": "体" * 400_000}, ensure_ascii=False)); sys.exit(0)
+    if mode == "not_utf8":
+        sys.stdout.buffer.write(b'{"ok": true, "parts": {"a": {"volume": 1.0}}, "text": "\xff\xfe"}'); sys.exit(0)
+    if mode == "background_child":
+        # Leaves a child in its process group that would write a file 2 s later; prints a good
+        # result and exits at once. The exporter must kill the child after the run.
+        import subprocess as sp
+        marker = os.environ["FAKE_MARKER"]
+        c = sp.Popen([sys.executable, "-c", f"import time; time.sleep(2); open({marker!r}, 'a').write('late')"],
+                     stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
+        with open(pidfile, "a") as f:
+            f.write(f"{c.pid}\n")
+        print(json.dumps(good)); sys.exit(0)
+    if mode == "child_holds_stdout":
+        # A child keeps the stdout pipe open and runs on after the engine exits.
+        import subprocess as sp
+        c = sp.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdin=sp.DEVNULL)
+        with open(pidfile, "a") as f:
+            f.write(f"{c.pid}\n")
+        print(json.dumps(good)); sys.stdout.flush(); os._exit(0)
     raise SystemExit("unknown mode")
 ''').lstrip()
 
@@ -152,6 +187,90 @@ class ExporterFaults(unittest.TestCase):
             os.environ.pop("FAKE_MODE", None)
         self.assertIn("no result within 1 s", str(cm.exception))
         self.assertFalse(os.path.exists(out))
+
+    def load_module(self, **consts):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("exporter", EXPORTER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        for k, v in consts.items():
+            setattr(mod, k, v)
+        return mod
+
+    def pids(self, pidfile):
+        with open(pidfile) as f:
+            return [int(x) for x in f.read().split()]
+
+    def assert_dead(self, pids):
+        for pid in pids:
+            alive = True
+            for _ in range(50):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    alive = False
+                    break
+                # A zombie still answers kill(0); it is dead if /proc (Linux) or ps says so.
+                st = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+                if not st or st.startswith("Z"):
+                    alive = False
+                    break
+                time.sleep(0.1)
+            self.assertFalse(alive, f"process {pid} still running after the export")
+
+    def run_bounded(self, mode, **consts):
+        mod = self.load_module(**consts)
+        out = os.path.join(self.dir, f"obs-{mode}.json")
+        pidfile = os.path.join(self.dir, f"pids-{mode}")
+        if os.path.exists(pidfile):
+            os.remove(pidfile)
+        env_before = dict(os.environ)
+        os.environ.update(FAKE_MODE=mode, FAKE_PIDFILE=pidfile, FAKE_MARKER=os.path.join(self.dir, f"late-{mode}"))
+        t = time.monotonic()
+        try:
+            with self.assertRaises(mod.Abort) as cm:
+                mod.main(["x", self.fake, "kernel", out])
+        finally:
+            os.environ.clear()
+            os.environ.update(env_before)
+        self.assertFalse(os.path.exists(out))
+        return str(cm.exception), time.monotonic() - t, pidfile
+
+    def test_streaming_output_is_stopped_at_the_cap(self):
+        msg, dt, pidfile = self.run_bounded("stream_forever")
+        self.assertIn("stdout larger than 1000000 bytes", msg)
+        self.assertLess(dt, 20, "the exporter waited instead of stopping the writer")
+        self.assert_dead(self.pids(pidfile))
+
+    def test_huge_stderr_is_stopped_at_the_cap(self):
+        msg, dt, pidfile = self.run_bounded("huge_stderr")
+        self.assertIn("stderr larger than 1000000 bytes", msg)
+        self.assertLess(dt, 20)
+        self.assert_dead(self.pids(pidfile))
+
+    def test_cap_counts_bytes_not_characters(self):
+        msg, _, _ = self.run_bounded("multibyte_oversized")
+        self.assertIn("stdout larger than 1000000 bytes", msg)
+
+    def test_stdout_must_be_utf8(self):
+        msg, _, _ = self.run_bounded("not_utf8")
+        self.assertIn("not UTF-8", msg)
+
+    def test_timeout_kills_the_engine(self):
+        msg, dt, pidfile = self.run_bounded("child_holds_stdout", TIMEOUT=2)
+        self.assertIn("no result within 2 s", msg)
+        self.assertLess(dt, 10)
+        self.assert_dead(self.pids(pidfile))
+
+    def test_background_child_is_killed_and_writes_nothing_later(self):
+        r, out = self.run_exporter("background_child", extra_env={
+            "FAKE_PIDFILE": os.path.join(self.dir, "pids-bg"), "FAKE_MARKER": os.path.join(self.dir, "late-bg")})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        pids = self.pids(os.path.join(self.dir, "pids-bg"))
+        self.assertEqual(len(pids), 2 * 63)  # 63 engine runs, each with one background child
+        self.assert_dead(pids)
+        time.sleep(3)  # past the 2 s at which a surviving child would have written
+        self.assertFalse(os.path.exists(os.path.join(self.dir, "late-bg")), "a background child wrote after the export")
 
     @unittest.skipUnless(os.environ.get("SOLIDA_BIN"), "set SOLIDA_BIN to run the real engine")
     def test_real_engine_kernel_matrix(self):

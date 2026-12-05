@@ -11,17 +11,24 @@ usage: python3 export_observations.py <forma-binary> <strict|kernel> <out.json> 
 
 Trust boundary: the engine's output is checked, never patched. Before anything is measured,
 `forma version --json` must name the requested kernel. Every run must exit 0 (or 3: strict
-refusal), print exactly one JSON object no larger than MAX_STDOUT, finish within TIMEOUT, carry a
-boolean `ok`, and for ok=true finite non-negative part volumes. Anything else aborts the export
-with the case, the stage and the exit status on stderr, exit code 2, and no output file: a
-volume is never made up. A rejected run (ok=false, well formed) is recorded with vol 0, as in the
+refusal), print exactly one UTF-8 JSON object, carry a boolean `ok`, and for ok=true finite
+non-negative part volumes. Anything else aborts the export with the case, the stage and the exit
+status on stderr, exit code 2, and no output file: a volume is never made up.
+
+Resource bounds are enforced while the engine runs, not after: stdout and stderr are read as
+bytes and capped at MAX_STDOUT / MAX_STDERR bytes, and the run is capped at TIMEOUT seconds of
+wall time. Hitting a bound kills the engine's whole process group at once (it is started in a
+session of its own) and aborts the export. After every run, finished or not, the process group is
+killed again, so a background child the engine left behind cannot keep computing or write later.
+A process that leaves the group on purpose (setsid / double fork) is outside this guarantee. A rejected run (ok=false, well formed) is recorded with vol 0, as in the
 archived fixture. A provenance file <out>.provenance.json records binary sha256, build identity,
 mode and environment.
 """
-import hashlib, json, math, os, subprocess, sys
+import hashlib, json, math, os, selectors, signal, subprocess, sys, time
 
 TIMEOUT = 120
-MAX_STDOUT = 1_000_000
+MAX_STDOUT = 1_000_000  # bytes
+MAX_STDERR = 1_000_000  # bytes
 
 
 class Abort(Exception):
@@ -39,14 +46,71 @@ def strict_json(text, where):
         raise Abort(f"{where}: stdout is not one JSON value ({e})")
 
 
-def run(cmd, env, stdin, where):
+def kill_group(p):
+    """Kill the engine's process group (the engine and anything it started in that group) and reap it."""
     try:
-        r = subprocess.run(cmd, input=stdin, capture_output=True, text=True, env=env, timeout=TIMEOUT)
+        os.killpg(p.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+    try:
+        p.wait(timeout=10)
     except subprocess.TimeoutExpired:
-        raise Abort(f"{where}: no result within {TIMEOUT} s")
-    if len(r.stdout) > MAX_STDOUT:
-        raise Abort(f"{where}: stdout larger than {MAX_STDOUT} bytes (exit {r.returncode})")
-    return r
+        pass
+
+
+class Result:
+    def __init__(self, returncode, stdout, stderr):
+        self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
+
+
+def run(cmd, env, stdin, where):
+    """Run `cmd` with byte-bounded stdout/stderr and a wall-clock limit; kill the group on any bound."""
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         env=env, start_new_session=True)
+    try:
+        deadline = time.monotonic() + TIMEOUT
+        try:
+            if stdin:
+                p.stdin.write(stdin.encode())
+            p.stdin.close()
+        except BrokenPipeError:
+            pass
+        bufs = {p.stdout.fileno(): bytearray(), p.stderr.fileno(): bytearray()}
+        limit = {p.stdout.fileno(): ("stdout", MAX_STDOUT), p.stderr.fileno(): ("stderr", MAX_STDERR)}
+        sel = selectors.DefaultSelector()
+        for fd in bufs:
+            os.set_blocking(fd, False)
+            sel.register(fd, selectors.EVENT_READ)
+        while sel.get_map():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise Abort(f"{where}: no result within {TIMEOUT} s (engine killed)")
+            for key, _ in sel.select(min(left, 1.0)):
+                try:
+                    chunk = os.read(key.fd, 1 << 16)
+                except BlockingIOError:
+                    continue
+                if not chunk:
+                    sel.unregister(key.fd)
+                    continue
+                bufs[key.fd] += chunk
+                name, cap = limit[key.fd]
+                if len(bufs[key.fd]) > cap:
+                    raise Abort(f"{where}: {name} larger than {cap} bytes (engine killed while still writing)")
+        left = deadline - time.monotonic()
+        try:
+            rc = p.wait(timeout=max(left, 0.001))
+        except subprocess.TimeoutExpired:
+            raise Abort(f"{where}: no result within {TIMEOUT} s (engine killed)")
+        try:
+            out = bytes(bufs[p.stdout.fileno()]).decode("utf-8")
+        except UnicodeDecodeError as e:
+            raise Abort(f"{where}: stdout is not UTF-8 ({e}) (exit {rc})")
+        return Result(rc, out, bytes(bufs[p.stderr.fileno()]).decode("utf-8", "replace"))
+    finally:
+        kill_group(p)
+        for s_ in (p.stdout, p.stderr):
+            s_.close()
 
 
 def main(argv):
