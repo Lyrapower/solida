@@ -29,6 +29,16 @@ class Expected(unittest.TestCase):
         self.assertGreater(gap, cases.prism(1, 2, 64) - cases.prism(1, 2, 48))
         self.assertLess(gap, cases.prism(1, 2, 64) * 0.01)
 
+    def test_diamond_plug_matches_the_closed_form(self):
+        # Independent of clip(): for 1 <= r <= 2 the diamond lies in the bore except four tips,
+        # each a triangle of area (r - 1)^2 beyond a bore wall, so the union is 12 + 2r^2 - 4(r - 1)^2.
+        from fractions import Fraction as F
+        for r in (F(1), F(3, 2), 1 + F(1, 1024), F(2)):
+            self.assertAlmostEqual(cases.diamond_plug(float(r)), float(12 + 2 * r * r - 4 * (r - 1) ** 2), places=12)
+        self.assertEqual(12 + 2 * F(3, 2) ** 2 - 4 * F(1, 2) ** 2, F(31, 2))
+        # Healing mutation: a solver that closes the four holes reports 16, which must not pass.
+        self.assertGreater(abs(16 - cases.diamond_plug(1.5)), 1e-9 * 16)
+
     def test_case_files_match_cases_py(self):
         here = Path(__file__).resolve().parent
         for cid, title, script, *_ in cases.CASES:

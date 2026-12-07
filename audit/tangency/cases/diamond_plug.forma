@@ -1,0 +1,2 @@
+# Diamond plug in a square bore, leaving four triangular through-holes
+p = box(4,4,1) | cut(box(2,2,2)) | add(cyl(1.5, 1, segs=4))

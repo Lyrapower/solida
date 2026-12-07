@@ -5,7 +5,7 @@ much of that at exact tangency: two surfaces exactly on top of each other, or so
 only along a line or at a point. One example is ModelRift's CadQuery/OpenCascade run, where a
 union silently dropped a core cylinder.
 
-This folder holds eight such cases written as forma scripts. Each one comes with an expected
+This folder holds twelve such cases written as forma scripts. Each one comes with an expected
 answer computed **without the engine**. A `cyl(r, h, segs=n)` is a prism over a regular n-gon,
 so every volume follows from polygon areas and convex clipping in about 40 lines of Python
 (`cases.py`).
@@ -33,6 +33,10 @@ every case of kind `exact`.
 | box side touching a cylinder along one edge | PASS, 2 shells | **REFUSED_VALID**: "non-manifold" |
 | two cubes touching at one corner | PASS, 2 shells | **REFUSED_VALID**: "non-manifold" |
 | core rotated 1e-7° in its bore | genus 64 | genus 0 |
+| diamond plug in a square bore (4 through-holes) | PASS, genus 4 | PASS, genus 4 |
+| diamond tips touching the bore walls | PASS, 2 shells | **REFUSED_VALID**: not watertight |
+| diamond tips 1/1024 into the stock | PASS, genus 4 | PASS, genus 4 |
+| diamond edges through the bore corners | PASS, genus 0 | PASS, genus 0 |
 
 How to read the verdicts:
 
@@ -46,6 +50,11 @@ The last row is not scored. The rotated core really does leave 64 slivers, each 
 The exact kernel reports them as 64 through holes; the legacy kernel closes them by moving
 vertices. The exact answer is correct for the input, but it is probably not what anyone meant.
 It is tracked as an open issue in [`docs/solida-known-issues.md`](../../docs/solida-known-issues.md).
+
+The four diamond-plug cases were drafted by dots for [brep-bench](https://github.com/bmander/brep-bench).
+Open CASCADE (cadquery-ocp 8.0.1.1.0, `BRepAlgoAPI_Cut` then `BRepAlgoAPI_Fuse`) also builds all four
+with the expected volume and area (base case: 31/2 and 51 + 2√2) and a valid solid. Only the
+tips-touching variant separates the kernels here: the legacy kernel reports it as not watertight.
 
 ## Bring a case
 

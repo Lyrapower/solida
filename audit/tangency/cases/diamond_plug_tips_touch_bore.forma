@@ -1,0 +1,2 @@
+# Diamond whose four tips touch the bore walls (line contact)
+p = box(4,4,1) | cut(box(2,2,2)) | add(cyl(1, 1, segs=4))
