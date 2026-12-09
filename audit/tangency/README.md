@@ -56,6 +56,35 @@ Open CASCADE (cadquery-ocp 8.0.1.1.0, `BRepAlgoAPI_Cut` then `BRepAlgoAPI_Fuse`)
 with the expected volume and area (base case: 31/2 and 51 + 2√2) and a valid solid. Only the
 tips-touching variant separates the kernels here: the legacy kernel reports it as not watertight.
 
+## Upstream check: Sculta 0.4.6 (2026-12-08)
+
+forma has been renamed **Sculta** (wrong-nebula/forma now resolves to
+[wrong-nebula/sculta](https://github.com/wrong-nebula/sculta); same HEAD). The cases were run unchanged on
+Sculta 0.4.6 at `ef4024e`, built from source (`cargo build --release -p sculta-cli`, Linux x86_64):
+
+```
+python3 -B run_cases.py /path/to/sculta --kernels exact --json results/sculta-0.4.6-ef4024e.json
+```
+
+| case | Sculta 0.4.6 |
+| --- | --- |
+| core added into the exact bore of a tube | PASS |
+| 48-segment core into a 64-segment bore | **SILENT_WRONG**: reported watertight, volume off by 1.56e-5 (relative), genus 36 instead of 0 |
+| tube with bore = core radius, added onto the core | PASS |
+| two coaxial cylinders sharing a side wall | PASS |
+| box face exactly on a cylinder end | PASS |
+| box side touching a cylinder along one edge | **REFUSED_VALID**: `WT=BAD` |
+| two cubes touching at one corner | **REFUSED_VALID**: `WT=BAD` |
+| core rotated 1e-7° in its bore | genus 0, 1 shell (not scored) |
+| diamond plug in a square bore (4 through-holes) | PASS, genus 4 |
+| diamond tips touching the bore walls | **REFUSED_VALID**: `WT=BAD` |
+| diamond tips 1/1024 into the stock | PASS, genus 4 |
+| diamond edges through the bore corners | PASS, genus 0 |
+
+Same verdicts as forma 0.4.5 on every case. The full per-case output is in
+[`results/sculta-0.4.6-ef4024e.json`](results/sculta-0.4.6-ef4024e.json). Only the binary was run;
+no Sculta code is copied here.
+
 ## Bring a case
 
 Add a `(id, title, script, volume, shells, genus, kind)` row to `CASES` in `cases.py`. Compute
