@@ -2,7 +2,10 @@
 //! automatic topological invariant checks, and a compact (~100-token) LLM observation channel.
 
 use crate::boolean::{boolean_op, BoolOp, OverlapCheck};
-use crate::export_opts::{export_mesh_with_options, export_mesh_with_options_named, write_glb_bytes_opts_named, ExportSettings, GlbOptions};
+use crate::export_opts::{
+    export_mesh_with_options, export_mesh_with_options_named, write_glb_bytes_opts_named,
+    ExportSettings, GlbOptions,
+};
 use crate::features::{extract_features, MeshFeatures};
 use crate::instancing::{GlbSceneOptions, SceneExportNode, Trs};
 use crate::invariants::{DisplayVolume, MeshInvariants};
@@ -114,7 +117,9 @@ struct ContactMesh<'a> {
 impl ContactMesh<'_> {
     fn mesh(&self) -> &PolyMesh {
         match self.transform {
-            Some(trs) => self.transformed.get_or_init(|| trs.transform_mesh(self.source)),
+            Some(trs) => self
+                .transformed
+                .get_or_init(|| trs.transform_mesh(self.source)),
             None => self.source,
         }
     }
@@ -270,12 +275,14 @@ impl Scene {
 
     /// True if a render was previously recorded and the scene has mutated since then.
     pub fn is_stale_since_render(&self) -> bool {
-        self.last_rendered_revision().is_some_and(|r| r < self.revision)
+        self.last_rendered_revision()
+            .is_some_and(|r| r < self.revision)
     }
 
     /// True if an export was previously recorded and the scene has mutated since then.
     pub fn is_stale_since_export(&self) -> bool {
-        self.last_exported_revision().is_some_and(|r| r < self.revision)
+        self.last_exported_revision()
+            .is_some_and(|r| r < self.revision)
     }
 
     /// Configure multiple allowed root directories for filesystem imports (`load()`/`import()`).
@@ -346,7 +353,11 @@ impl Scene {
 
     /// Load a mesh from attached in-memory assets or (if `allow_fs_import`) from disk,
     /// with an optional explicit `yup` override for `.glb` imports.
-    pub fn load_asset_mesh_with_opts(&self, path_or_key: &str, yup: Option<bool>) -> Result<PolyMesh, String> {
+    pub fn load_asset_mesh_with_opts(
+        &self,
+        path_or_key: &str,
+        yup: Option<bool>,
+    ) -> Result<PolyMesh, String> {
         let ext = Path::new(path_or_key).extension().and_then(|s| s.to_str());
         let mut mesh = if let Some(bytes) = self.assets.get(path_or_key) {
             crate::import::import_mesh_bytes_with_opts(bytes, ext.unwrap_or("glb"), yup)?
@@ -356,7 +367,9 @@ impl Scene {
         // glTF positions are always metres (and `.glb` export scales to
         // metres), so convert them back to the scene unit. `.obj`/`.stl`
         // carry no unit and are read as model units, matching their export.
-        let is_glb = ext.map_or(self.assets.contains_key(path_or_key), |e| e.eq_ignore_ascii_case("glb"));
+        let is_glb = ext.map_or(self.assets.contains_key(path_or_key), |e| {
+            e.eq_ignore_ascii_case("glb")
+        });
         let k = self.unit.meters_per_unit();
         if is_glb && k != 1.0 {
             let s = 1.0 / k;
@@ -411,7 +424,11 @@ impl Scene {
     }
 
     /// Read a GLB as named, static CAD parts. Positions use the current scene's unit.
-    pub fn load_glb_parts(&self, path_or_key: &str, yup: Option<bool>) -> Result<Vec<(String, PolyMesh)>, String> {
+    pub fn load_glb_parts(
+        &self,
+        path_or_key: &str,
+        yup: Option<bool>,
+    ) -> Result<Vec<(String, PolyMesh)>, String> {
         let mut parts = if let Some(bytes) = self.assets.get(path_or_key) {
             crate::import::read_glb_parts(bytes, yup)?
         } else {
@@ -449,13 +466,21 @@ impl Scene {
         std::mem::take(&mut self.eval_warnings)
     }
 
-    pub fn clearance(&self, a: &str, b: &str) -> Result<crate::spatial::ClearanceReport, SceneError> {
+    pub fn clearance(
+        &self,
+        a: &str,
+        b: &str,
+    ) -> Result<crate::spatial::ClearanceReport, SceneError> {
         let ma = self.get_part(a)?;
         let mb = self.get_part(b)?;
         Ok(crate::spatial::clearance(ma, mb))
     }
 
-    pub fn section_z(&self, part: &str, z: f64) -> Result<crate::spatial::SectionReport, SceneError> {
+    pub fn section_z(
+        &self,
+        part: &str,
+        z: f64,
+    ) -> Result<crate::spatial::SectionReport, SceneError> {
         let m = self.get_part(part)?;
         Ok(crate::spatial::section_z(m, z))
     }
@@ -464,9 +489,7 @@ impl Scene {
     pub fn features(&self, part: Option<&str>) -> Result<(&str, &MeshFeatures), SceneError> {
         let target = match part {
             Some(name) if !name.is_empty() => name,
-            _ => self
-                .last_part_name()
-                .ok_or(SceneError::EmptyScene)?,
+            _ => self.last_part_name().ok_or(SceneError::EmptyScene)?,
         };
         let (key, entry) = self
             .parts
@@ -475,7 +498,12 @@ impl Scene {
         Ok((key.as_str(), entry.features()))
     }
 
-    pub fn render_preview(&self, path: &Path, part_opt: Option<&str>, size: usize) -> Result<(), SceneError> {
+    pub fn render_preview(
+        &self,
+        path: &Path,
+        part_opt: Option<&str>,
+        size: usize,
+    ) -> Result<(), SceneError> {
         let mesh = self.merged_mesh(part_opt)?;
         crate::render::render_quad_png(&mesh, path, size).map_err(SceneError::OpFailed)
     }
@@ -498,7 +526,12 @@ impl Scene {
     }
 
     /// Render a named view (`quad|front|back|right|left|top|iso`) of ALL named parts in the scene combined.
-    pub fn render_preview_scene_view(&self, path: &Path, size: usize, view: &str) -> Result<(), SceneError> {
+    pub fn render_preview_scene_view(
+        &self,
+        path: &Path,
+        size: usize,
+        view: &str,
+    ) -> Result<(), SceneError> {
         let mesh = self.merged_scene_mesh()?;
         crate::render::render_view_png(&mesh, path, size, view).map_err(SceneError::OpFailed)
     }
@@ -521,14 +554,24 @@ impl Scene {
     }
 
     /// Render a named view (`quad|front|back|right|left|top|iso`) of ALL named parts in the scene to PNG bytes.
-    pub fn render_preview_scene_view_bytes(&self, size: usize, view: &str) -> Result<Vec<u8>, SceneError> {
+    pub fn render_preview_scene_view_bytes(
+        &self,
+        size: usize,
+        view: &str,
+    ) -> Result<Vec<u8>, SceneError> {
         let mesh = self.merged_scene_mesh()?;
         crate::render::render_view_png_bytes(&mesh, size, view).map_err(SceneError::OpFailed)
     }
 
-    pub fn export_blueprint_svg(&self, path: &Path, part_opt: Option<&str>) -> Result<(), SceneError> {
+    pub fn export_blueprint_svg(
+        &self,
+        path: &Path,
+        part_opt: Option<&str>,
+    ) -> Result<(), SceneError> {
         let mesh = self.merged_mesh(part_opt)?;
-        let title = part_opt.or_else(|| self.last_part_name()).unwrap_or("sculta_part");
+        let title = part_opt
+            .or_else(|| self.last_part_name())
+            .unwrap_or("sculta_part");
         crate::render::write_blueprint_svg_with_unit(&mesh, title, path, self.unit)
             .map_err(SceneError::OpFailed)
     }
@@ -553,19 +596,32 @@ impl Scene {
         crate::export_opts::export_mesh_bytes_opts(mesh, ext, &self.glb_options(true))
     }
 
-    /// Per-node glTF `extras`: the part's validity and size (in model units) and its export pivot, so a
-    /// downstream importer or QA step can trust the asset without re-checking it.
-    fn node_extras(&self, mesh: &PolyMesh, inv: &MeshInvariants) -> serde_json::Value {
-        serde_json::json!({
-            "sculta": {
-                "watertight": inv.watertight,
-                "non_manifold_edges": inv.non_manifold_edges,
-                "components": inv.components,
-                "tris": inv.tris,
-                "size": inv.size,
-                "pivot": mesh.pivot.unwrap_or(self.export_settings.pivot).label(),
-            }
-        })
+    /// Per-node glTF `extras`: the part's validity and size (in model units), its export pivot, and any
+    /// attached local OBB `decal_anchors`, so downstream renderers and QA steps can consume them directly.
+    fn node_extras(
+        &self,
+        local_mesh: &PolyMesh,
+        inv: &MeshInvariants,
+        yup: bool,
+    ) -> serde_json::Value {
+        let mut sculta_meta = serde_json::json!({
+            "watertight": inv.watertight,
+            "non_manifold_edges": inv.non_manifold_edges,
+            "components": inv.components,
+            "tris": inv.tris,
+            "size": inv.size,
+            "pivot": local_mesh.pivot.unwrap_or(self.export_settings.pivot).label(),
+        });
+        if !local_mesh.decal_anchors().is_empty() {
+            let mpu = self.unit.meters_per_unit();
+            let list: Vec<serde_json::Value> = local_mesh
+                .decal_anchors()
+                .iter()
+                .map(|a| a.to_gltf_json(yup, mpu, None))
+                .collect();
+            sculta_meta["decal_anchors"] = serde_json::Value::Array(list);
+        }
+        serde_json::json!({ "sculta": sculta_meta })
     }
 
     /// glTF writer options for this scene: model unit plus the scene's export settings.
@@ -589,13 +645,19 @@ impl Scene {
     /// Export ALL named scene parts and lightweight instances as a hierarchical glTF 2.0 `.glb`
     /// with automatic O(V) structural/geometric deduplication.
     pub fn export_scene_glb_bytes(&self, yup: bool) -> Result<Vec<u8>, SceneError> {
-        let opts = GlbSceneOptions { yup, ..Default::default() };
+        let opts = GlbSceneOptions {
+            yup,
+            ..Default::default()
+        };
         self.export_scene_glb_bytes_with_options(opts)
     }
 
     /// Export ALL named scene parts and lightweight instances with explicit `GlbSceneOptions`
     /// (including opt-in `EXT_mesh_gpu_instancing` via the quantized `int4` packaging policy).
-    pub fn export_scene_glb_bytes_with_options(&self, opts: GlbSceneOptions) -> Result<Vec<u8>, SceneError> {
+    pub fn export_scene_glb_bytes_with_options(
+        &self,
+        opts: GlbSceneOptions,
+    ) -> Result<Vec<u8>, SceneError> {
         // Each part is written relative to its pivot (its own, else the scene default) and its node
         // is moved there, so world placement is unchanged. Instances keep their prototype's origin.
         let prepared: Vec<(Arc<PolyMesh>, crate::math::Vec3)> = self
@@ -628,7 +690,12 @@ impl Scene {
         // the node origin off the pivot that was asked for, so a scene that uses pivots keeps one
         // mesh per part. Explicit `inst(...)` instances still share their prototype.
         let mut opts = opts;
-        if self.export_settings.pivot != crate::mesh::Pivot::Origin || self.parts.values().any(|e| e.mesh.pivot.is_some()) {
+        if self.export_settings.pivot != crate::mesh::Pivot::Origin
+            || self
+                .parts
+                .values()
+                .any(|e| e.mesh.pivot.is_some() || !e.mesh.decal_anchors().is_empty())
+        {
             opts.deduplicate = false;
         }
         let glb = crate::export::write_scene_glb_bytes_with_options(&nodes, self.unit, opts)
@@ -636,9 +703,28 @@ impl Scene {
         let extras: Vec<(&str, serde_json::Value)> = self
             .parts
             .iter()
-            .map(|(name, entry)| (name.as_str(), self.node_extras(&entry.mesh, &entry.inv)))
+            .zip(&prepared)
+            .map(|((name, entry), (prep_mesh, _))| {
+                (
+                    name.as_str(),
+                    self.node_extras(prep_mesh, &entry.inv, opts.yup),
+                )
+            })
             .collect();
-        crate::export_opts::add_glb_provenance(&glb, self.unit, &extras).map_err(SceneError::OpFailed)
+        let mpu = self.unit.meters_per_unit();
+        let asset_decals: Vec<serde_json::Value> = self
+            .parts
+            .iter()
+            .flat_map(|(name, entry)| {
+                entry
+                    .mesh
+                    .decal_anchors()
+                    .iter()
+                    .map(move |a| a.to_gltf_json(opts.yup, mpu, Some(name.as_str())))
+            })
+            .collect();
+        crate::export_opts::add_glb_provenance_with_decals(&glb, self.unit, &extras, &asset_decals)
+            .map_err(SceneError::OpFailed)
     }
 
     /// Iterate named parts followed by lightweight instances, including each world placement.
@@ -705,7 +791,9 @@ impl Scene {
     }
 
     /// Collect every named scene part and transformed lightweight instance for multi-object export.
-    fn collect_scene_meshes(&self) -> Result<Vec<(String, std::borrow::Cow<'_, PolyMesh>)>, SceneError> {
+    fn collect_scene_meshes(
+        &self,
+    ) -> Result<Vec<(String, std::borrow::Cow<'_, PolyMesh>)>, SceneError> {
         if self.parts.is_empty() && self.instances.is_empty() {
             return Err(SceneError::EmptyScene);
         }
@@ -851,7 +939,10 @@ impl Scene {
     }
 
     /// Execute `f` inside an isolated transaction: commits on `Ok`, rolls back completely on `Err`.
-    pub fn with_transaction<T, E>(&mut self, f: impl FnOnce(&mut Self) -> Result<T, E>) -> Result<T, E> {
+    pub fn with_transaction<T, E>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
         let tx = self.begin_transaction();
         match f(self) {
             Ok(val) => {
@@ -969,7 +1060,11 @@ impl Scene {
     }
 
     pub fn undo(&mut self) -> Result<(), SceneError> {
-        let snap = self.history.undo_stack.pop().ok_or(SceneError::NothingToUndo)?;
+        let snap = self
+            .history
+            .undo_stack
+            .pop()
+            .ok_or(SceneError::NothingToUndo)?;
         self.restore_snapshot(snap);
         self.revision += 1;
         self.query_notes.clear();
@@ -1084,7 +1179,11 @@ impl Scene {
         }
     }
 
-    pub fn set_part(&mut self, name: impl Into<String>, mut mesh: PolyMesh) -> Result<MeshInvariants, SceneError> {
+    pub fn set_part(
+        &mut self,
+        name: impl Into<String>,
+        mut mesh: PolyMesh,
+    ) -> Result<MeshInvariants, SceneError> {
         let name = name.into();
         if self.max_faces_per_part > 0 && mesh.faces.len() > self.max_faces_per_part {
             return Err(SceneError::OpFailed(format!(
@@ -1150,7 +1249,9 @@ impl Scene {
     }
 
     pub fn last_part_name(&self) -> Option<&str> {
-        self.last_modified.as_deref().filter(|n| self.parts.contains_key(*n))
+        self.last_modified
+            .as_deref()
+            .filter(|n| self.parts.contains_key(*n))
     }
 
     pub fn remove_part(&mut self, name: &str) -> Result<(), SceneError> {
@@ -1165,8 +1266,43 @@ impl Scene {
             self.revision += 1;
             Ok(())
         } else {
-            Err(SceneError::UnknownPart(name.to_string(), self.part_list_str()))
+            Err(SceneError::UnknownPart(
+                name.to_string(),
+                self.part_list_str(),
+            ))
         }
+    }
+
+    /// Attach or replace a named OBB [`crate::mesh::DecalAnchor`] on `part` (or the last modified part
+    /// when `part` is `None`) with O(1) invariant preservation and undo support.
+    pub fn add_part_decal_anchor(
+        &mut self,
+        part: Option<&str>,
+        anchor: crate::mesh::DecalAnchor,
+    ) -> Result<(), SceneError> {
+        let target = match part {
+            Some(p) => p.to_string(),
+            None => self
+                .last_part_name()
+                .ok_or(SceneError::EmptyScene)?
+                .to_string(),
+        };
+        let entry = Arc::clone(
+            self.parts
+                .get(&target)
+                .ok_or_else(|| SceneError::UnknownPart(target.clone(), self.part_list_str()))?,
+        );
+        let mut updated = (*entry.mesh).clone();
+        updated.add_decal_anchor(anchor);
+        let next = CachedPart::new(
+            Arc::new(updated),
+            entry.inv.clone(),
+            entry.overlap.get().copied(),
+            entry.self_ix.get().copied(),
+        );
+        self.parts.insert(target, Arc::new(next));
+        self.revision += 1;
+        Ok(())
     }
 
     /// Assign a hierarchical slash-separated group path (e.g. `"pavilion/drum"`) to an existing part
@@ -1197,7 +1333,10 @@ impl Scene {
             found = true;
         }
         if !found {
-            return Err(SceneError::UnknownPart(name.to_string(), self.part_list_str()));
+            return Err(SceneError::UnknownPart(
+                name.to_string(),
+                self.part_list_str(),
+            ));
         }
         self.revision += 1;
         Ok(())
@@ -1219,7 +1358,9 @@ impl Scene {
     ) -> Result<usize, SceneError> {
         let name = name.into();
         if transforms.is_empty() {
-            return Err(SceneError::OpFailed(format!("inst '{name}' requires at least 1 transform")));
+            return Err(SceneError::OpFailed(format!(
+                "inst '{name}' requires at least 1 transform"
+            )));
         }
         if self.max_faces_per_part > 0 && proto.faces.len() > self.max_faces_per_part {
             return Err(SceneError::OpFailed(format!(
@@ -1243,7 +1384,11 @@ impl Scene {
                 .filter(|seg| !seg.is_empty())
                 .collect::<Vec<_>>()
                 .join("/");
-            if s.is_empty() { None } else { Some(s) }
+            if s.is_empty() {
+                None
+            } else {
+                Some(s)
+            }
         });
         let arc_proto = Arc::new(proto);
         let count = transforms.len();
@@ -1273,8 +1418,21 @@ impl Scene {
 
     // --- High-level modeling commands ---
 
-    pub fn add_box(&mut self, name: &str, sx: f64, sy: f64, sz: f64, at: Vec3) -> Result<MeshInvariants, SceneError> {
-        if !sx.is_finite() || !sy.is_finite() || !sz.is_finite() || sx <= 1e-9 || sy <= 1e-9 || sz <= 1e-9 {
+    pub fn add_box(
+        &mut self,
+        name: &str,
+        sx: f64,
+        sy: f64,
+        sz: f64,
+        at: Vec3,
+    ) -> Result<MeshInvariants, SceneError> {
+        if !sx.is_finite()
+            || !sy.is_finite()
+            || !sz.is_finite()
+            || sx <= 1e-9
+            || sy <= 1e-9
+            || sz <= 1e-9
+        {
             return Err(SceneError::OpFailed(format!(
                 "box requires positive dimensions (sx={sx}, sy={sy}, sz={sz})"
             )));
@@ -1285,7 +1443,15 @@ impl Scene {
         self.set_part(name, m)
     }
 
-    pub fn add_cyl(&mut self, name: &str, r: f64, h: f64, segs: usize, at: Vec3, axis: char) -> Result<MeshInvariants, SceneError> {
+    pub fn add_cyl(
+        &mut self,
+        name: &str,
+        r: f64,
+        h: f64,
+        segs: usize,
+        at: Vec3,
+        axis: char,
+    ) -> Result<MeshInvariants, SceneError> {
         if !r.is_finite() || !h.is_finite() || r <= 1e-9 || h <= 1e-9 {
             return Err(SceneError::OpFailed(format!(
                 "cyl requires positive radius and height (r={r}, h={h})"
@@ -1306,8 +1472,24 @@ impl Scene {
         clippy::too_many_arguments,
         reason = "public Scene primitive constructor API"
     )]
-    pub fn add_cone(&mut self, name: &str, r_bot: f64, r_top: f64, h: f64, segs: usize, at: Vec3, axis: char) -> Result<MeshInvariants, SceneError> {
-        if !h.is_finite() || h <= 1e-9 || !r_bot.is_finite() || !r_top.is_finite() || r_bot < 0.0 || r_top < 0.0 || r_bot.max(r_top) <= 1e-9 {
+    pub fn add_cone(
+        &mut self,
+        name: &str,
+        r_bot: f64,
+        r_top: f64,
+        h: f64,
+        segs: usize,
+        at: Vec3,
+        axis: char,
+    ) -> Result<MeshInvariants, SceneError> {
+        if !h.is_finite()
+            || h <= 1e-9
+            || !r_bot.is_finite()
+            || !r_top.is_finite()
+            || r_bot < 0.0
+            || r_top < 0.0
+            || r_bot.max(r_top) <= 1e-9
+        {
             return Err(SceneError::OpFailed(format!(
                 "cone requires positive height and at least one positive radius (r0={r_bot}, r1={r_top}, h={h})"
             )));
@@ -1323,9 +1505,18 @@ impl Scene {
         self.set_part(name, m)
     }
 
-    pub fn add_sphere(&mut self, name: &str, r: f64, u: usize, v: usize, at: Vec3) -> Result<MeshInvariants, SceneError> {
+    pub fn add_sphere(
+        &mut self,
+        name: &str,
+        r: f64,
+        u: usize,
+        v: usize,
+        at: Vec3,
+    ) -> Result<MeshInvariants, SceneError> {
         if !r.is_finite() || r <= 1e-9 {
-            return Err(SceneError::OpFailed(format!("sphere requires positive radius (r={r})")));
+            return Err(SceneError::OpFailed(format!(
+                "sphere requires positive radius (r={r})"
+            )));
         }
         let op = self.next_op();
         let mut m = primitives::make_sphere(r, u, v, op);
@@ -1333,7 +1524,15 @@ impl Scene {
         self.set_part(name, m)
     }
 
-    pub fn add_torus(&mut self, name: &str, major: f64, minor: f64, maj_s: usize, min_s: usize, at: Vec3) -> Result<MeshInvariants, SceneError> {
+    pub fn add_torus(
+        &mut self,
+        name: &str,
+        major: f64,
+        minor: f64,
+        maj_s: usize,
+        min_s: usize,
+        at: Vec3,
+    ) -> Result<MeshInvariants, SceneError> {
         if !major.is_finite() || !minor.is_finite() || major <= 1e-9 || minor <= 1e-9 {
             return Err(SceneError::OpFailed(format!(
                 "torus requires positive major and minor radii (R={major}, r={minor})"
@@ -1345,7 +1544,13 @@ impl Scene {
         self.set_part(name, m)
     }
 
-    pub fn add_revolve(&mut self, name: &str, profile: &[(f64, f64)], segs: usize, at: Vec3) -> Result<MeshInvariants, SceneError> {
+    pub fn add_revolve(
+        &mut self,
+        name: &str,
+        profile: &[(f64, f64)],
+        segs: usize,
+        at: Vec3,
+    ) -> Result<MeshInvariants, SceneError> {
         let op = self.next_op();
         let mut m = primitives::make_revolve(profile, segs, op).map_err(SceneError::OpFailed)?;
         m.translate(at);
@@ -1369,24 +1574,46 @@ impl Scene {
         ring_segs: usize,
     ) -> Result<MeshInvariants, SceneError> {
         let op = self.next_op();
-        let m = primitives::make_arc_tube(center, rx, rz, start_deg, end_deg, tube_r, arc_segs, ring_segs, op)
-            .map_err(SceneError::OpFailed)?;
+        let m = primitives::make_arc_tube(
+            center, rx, rz, start_deg, end_deg, tube_r, arc_segs, ring_segs, op,
+        )
+        .map_err(SceneError::OpFailed)?;
         self.set_part(name, m)
     }
 
-    pub fn add_tube(&mut self, name: &str, pts: &[Vec3], r: f64, ring_segs: usize, closed: bool) -> Result<MeshInvariants, SceneError> {
+    pub fn add_tube(
+        &mut self,
+        name: &str,
+        pts: &[Vec3],
+        r: f64,
+        ring_segs: usize,
+        closed: bool,
+    ) -> Result<MeshInvariants, SceneError> {
         let op = self.next_op();
-        let m = primitives::make_tube(pts, r, ring_segs, closed, op).map_err(SceneError::OpFailed)?;
+        let m =
+            primitives::make_tube(pts, r, ring_segs, closed, op).map_err(SceneError::OpFailed)?;
         self.set_part(name, m)
     }
 
-    pub fn add_extrude_2d(&mut self, name: &str, pts: &[(f64, f64)], z0: f64, z1: f64) -> Result<MeshInvariants, SceneError> {
+    pub fn add_extrude_2d(
+        &mut self,
+        name: &str,
+        pts: &[(f64, f64)],
+        z0: f64,
+        z1: f64,
+    ) -> Result<MeshInvariants, SceneError> {
         let op = self.next_op();
         let m = primitives::make_extrude_2d(pts, z0, z1, op).map_err(SceneError::OpFailed)?;
         self.set_part(name, m)
     }
 
-    pub fn boolean_parts(&mut self, target: &str, other: &str, op_kind: BoolOp, keep_other: bool) -> Result<MeshInvariants, SceneError> {
+    pub fn boolean_parts(
+        &mut self,
+        target: &str,
+        other: &str,
+        op_kind: BoolOp,
+        keep_other: bool,
+    ) -> Result<MeshInvariants, SceneError> {
         let a = Arc::clone(self.get_part(target)?);
         let b = Arc::clone(self.get_part(other)?);
         let op = self.next_op();
@@ -1398,24 +1625,43 @@ impl Scene {
         Ok(inv)
     }
 
-    pub fn extrude(&mut self, target: &str, sel: &FaceSelector, dist: f64, dir: Option<Vec3>) -> Result<MeshInvariants, SceneError> {
+    pub fn extrude(
+        &mut self,
+        target: &str,
+        sel: &FaceSelector,
+        dist: f64,
+        dir: Option<Vec3>,
+    ) -> Result<MeshInvariants, SceneError> {
         let m = Arc::clone(self.get_part(target)?);
         let op = self.next_op();
         let res = ops::extrude_faces(&m, sel, dist, dir, op).map_err(SceneError::OpFailed)?;
         self.set_part(target, res)
     }
 
-    pub fn inset(&mut self, target: &str, sel: &FaceSelector, amount: f64, depth: f64) -> Result<MeshInvariants, SceneError> {
+    pub fn inset(
+        &mut self,
+        target: &str,
+        sel: &FaceSelector,
+        amount: f64,
+        depth: f64,
+    ) -> Result<MeshInvariants, SceneError> {
         let m = Arc::clone(self.get_part(target)?);
         let op = self.next_op();
         let res = ops::inset_faces(&m, sel, amount, depth, op).map_err(SceneError::OpFailed)?;
         self.set_part(target, res)
     }
 
-    pub fn bevel(&mut self, target: &str, sel: &EdgeSelector, width: f64, segments: usize) -> Result<MeshInvariants, SceneError> {
+    pub fn bevel(
+        &mut self,
+        target: &str,
+        sel: &EdgeSelector,
+        width: f64,
+        segments: usize,
+    ) -> Result<MeshInvariants, SceneError> {
         let m = Arc::clone(self.get_part(target)?);
         let op = self.next_op();
-        let (res, warn) = ops::bevel_edges_with_warning(&m, sel, width, segments, op).map_err(SceneError::OpFailed)?;
+        let (res, warn) = ops::bevel_edges_with_warning(&m, sel, width, segments, op)
+            .map_err(SceneError::OpFailed)?;
         if let Some(msg) = warn {
             self.push_warning(msg);
         }
@@ -1434,16 +1680,31 @@ impl Scene {
         self.set_part(target, res)
     }
 
-    pub fn shell(&mut self, target: &str, thickness: f64, open_top: bool) -> Result<MeshInvariants, SceneError> {
+    pub fn shell(
+        &mut self,
+        target: &str,
+        thickness: f64,
+        open_top: bool,
+    ) -> Result<MeshInvariants, SceneError> {
         let m = Arc::clone(self.get_part(target)?);
         let op = self.next_op();
         let res = ops::shell_solid(&m, thickness, open_top, op).map_err(SceneError::OpFailed)?;
         self.set_part(target, res)
     }
 
-    pub fn transform(&mut self, target: &str, translate: Vec3, rotate_deg: Vec3, scale: Vec3) -> Result<MeshInvariants, SceneError> {
-        if !scale.x.is_finite() || !scale.y.is_finite() || !scale.z.is_finite()
-            || scale.x.abs() <= 1e-9 || scale.y.abs() <= 1e-9 || scale.z.abs() <= 1e-9
+    pub fn transform(
+        &mut self,
+        target: &str,
+        translate: Vec3,
+        rotate_deg: Vec3,
+        scale: Vec3,
+    ) -> Result<MeshInvariants, SceneError> {
+        if !scale.x.is_finite()
+            || !scale.y.is_finite()
+            || !scale.z.is_finite()
+            || scale.x.abs() <= 1e-9
+            || scale.y.abs() <= 1e-9
+            || scale.z.abs() <= 1e-9
         {
             return Err(SceneError::OpFailed(format!(
                 "scale requires non-zero finite axes (sx={}, sy={}, sz={})",
@@ -1451,7 +1712,10 @@ impl Scene {
             )));
         }
         let mut m = (**self.get_part(target)?).clone();
-        if (scale.x - 1.0).abs() > 1e-12 || (scale.y - 1.0).abs() > 1e-12 || (scale.z - 1.0).abs() > 1e-12 {
+        if (scale.x - 1.0).abs() > 1e-12
+            || (scale.y - 1.0).abs() > 1e-12
+            || (scale.z - 1.0).abs() > 1e-12
+        {
             m.scale(scale);
         }
         if rotate_deg.len_sq() > 1e-12 {
@@ -1464,7 +1728,11 @@ impl Scene {
     }
 
     /// Relational placement: place `target` resting on `z = z_val` (min_z aligned).
-    pub fn align_bottom_z(&mut self, target: &str, z_val: f64) -> Result<MeshInvariants, SceneError> {
+    pub fn align_bottom_z(
+        &mut self,
+        target: &str,
+        z_val: f64,
+    ) -> Result<MeshInvariants, SceneError> {
         let mut m = (**self.get_part(target)?).clone();
         let bb = m.aabb();
         if bb.is_valid() {
@@ -1479,26 +1747,51 @@ impl Scene {
         self.align_bottom_z(target, base_bb.max.z)
     }
 
-    pub fn mirror(&mut self, target: &str, axis: char, union_with_orig: bool) -> Result<MeshInvariants, SceneError> {
+    pub fn mirror(
+        &mut self,
+        target: &str,
+        axis: char,
+        union_with_orig: bool,
+    ) -> Result<MeshInvariants, SceneError> {
         let m = Arc::clone(self.get_part(target)?);
         let op = self.next_op();
         let res = ops::mirror_mesh(&m, axis, union_with_orig, op).map_err(SceneError::OpFailed)?;
         self.set_part(target, res)
     }
 
-    pub fn array_linear(&mut self, target: &str, count: usize, step: Vec3, union_all: bool) -> Result<MeshInvariants, SceneError> {
+    pub fn array_linear(
+        &mut self,
+        target: &str,
+        count: usize,
+        step: Vec3,
+        union_all: bool,
+    ) -> Result<MeshInvariants, SceneError> {
         let m = Arc::clone(self.get_part(target)?);
         let op = self.next_op();
-        let res = ops::array_linear_bounded(&m, count, step, union_all, self.max_faces_per_part, op)
-            .map_err(SceneError::OpFailed)?;
+        let res =
+            ops::array_linear_bounded(&m, count, step, union_all, self.max_faces_per_part, op)
+                .map_err(SceneError::OpFailed)?;
         self.set_part(target, res)
     }
 
-    pub fn array_radial(&mut self, target: &str, count: usize, union_all: bool) -> Result<MeshInvariants, SceneError> {
+    pub fn array_radial(
+        &mut self,
+        target: &str,
+        count: usize,
+        union_all: bool,
+    ) -> Result<MeshInvariants, SceneError> {
         let m = Arc::clone(self.get_part(target)?);
         let op = self.next_op();
-        let res = ops::array_radial_ex_bounded(&m, count, 0.0, 'z', union_all, self.max_faces_per_part, op)
-            .map_err(SceneError::OpFailed)?;
+        let res = ops::array_radial_ex_bounded(
+            &m,
+            count,
+            0.0,
+            'z',
+            union_all,
+            self.max_faces_per_part,
+            op,
+        )
+        .map_err(SceneError::OpFailed)?;
         self.set_part(target, res)
     }
 
@@ -1537,22 +1830,32 @@ impl Scene {
         self.merged_scene_mesh()
     }
 
-    pub fn export(&self, path: &Path, part_opt: Option<&str>) -> Result<MeshInvariants, SceneError> {
+    pub fn export(
+        &self,
+        path: &Path,
+        part_opt: Option<&str>,
+    ) -> Result<MeshInvariants, SceneError> {
         if let Some(p) = part_opt.or_else(|| self.last_part_name()) {
             let entry = self
                 .parts
                 .get(p)
                 .ok_or_else(|| SceneError::UnknownPart(p.to_string(), self.part_list_str()))?;
-            export_mesh_with_options_named(&entry.mesh, path, &self.glb_options(true), p).map_err(SceneError::OpFailed)?;
+            export_mesh_with_options_named(&entry.mesh, path, &self.glb_options(true), p)
+                .map_err(SceneError::OpFailed)?;
             return Ok(entry.inv.clone());
         }
         let mesh = self.merged_scene_mesh()?;
-        export_mesh_with_options(&mesh, path, &self.glb_options(true)).map_err(SceneError::OpFailed)?;
+        export_mesh_with_options(&mesh, path, &self.glb_options(true))
+            .map_err(SceneError::OpFailed)?;
         Ok(MeshInvariants::compute(&mesh))
     }
 
     /// Build a compact (~80-150 token) spatial & topological observation of the scene.
-    pub fn observe(&self, elapsed_ms: f64, prev: Option<&BTreeMap<String, MeshInvariants>>) -> Observation {
+    pub fn observe(
+        &self,
+        elapsed_ms: f64,
+        prev: Option<&BTreeMap<String, MeshInvariants>>,
+    ) -> Observation {
         let mut invs = BTreeMap::new();
         let mut warnings = self.eval_warnings.clone();
         let mut lines = vec![String::new()];
@@ -1571,12 +1874,21 @@ impl Scene {
                     "part '{name}' is empty: no geometry is left (for cut/intersect the tool contains the part, \
                      the operands do not overlap, or what remains is thinner than the boolean tolerance)"
                 ));
-            } else if !inv.watertight || !inv.consistent_winding || inv.non_manifold_edges > 0 || inv.nan_verts > 0 || inv.has_negligible_volume() {
+            } else if !inv.watertight
+                || !inv.consistent_winding
+                || inv.non_manifold_edges > 0
+                || inv.nan_verts > 0
+                || inv.has_negligible_volume()
+            {
                 all_manifold = false;
                 part_has_issue = true;
                 warnings.push(format!(
                     "part '{name}' invalid solid (WT={} CW={} NM={} B={} vol={:.3e})",
-                    inv.watertight, inv.consistent_winding, inv.non_manifold_edges, inv.boundary_edges, inv.volume
+                    inv.watertight,
+                    inv.consistent_winding,
+                    inv.non_manifold_edges,
+                    inv.boundary_edges,
+                    inv.volume
                 ));
             }
             let overlap = entry.overlap_check();
@@ -1611,7 +1923,10 @@ impl Scene {
             }
             if inv.degenerate_faces > 0 {
                 part_has_issue = true;
-                warnings.push(format!("part '{name}' has {} micro-sliver faces", inv.degenerate_faces));
+                warnings.push(format!(
+                    "part '{name}' has {} micro-sliver faces",
+                    inv.degenerate_faces
+                ));
             }
             let part_changed = match prev.and_then(|pm| pm.get(name)) {
                 None => true,
@@ -1644,7 +1959,11 @@ impl Scene {
                     unchanged_names.len() - MAX_LISTED
                 )
             };
-            lines.push(format!("unchanged({}): {} (all WT=ok)", unchanged_names.len(), preview));
+            lines.push(format!(
+                "unchanged({}): {} (all WT=ok)",
+                unchanged_names.len(),
+                preview
+            ));
         }
 
         if !self.instances.is_empty() {
@@ -1676,7 +1995,10 @@ impl Scene {
             format!(" insts={}", self.total_instance_count())
         };
         lines[0] = if self.unit == Unit::default() {
-            format!("{status} [{elapsed_ms:.2}ms] parts={}{inst_suffix}", self.parts.len())
+            format!(
+                "{status} [{elapsed_ms:.2}ms] parts={}{inst_suffix}",
+                self.parts.len()
+            )
         } else {
             format!(
                 "{status} [{elapsed_ms:.2}ms] parts={}{inst_suffix} unit={}",
@@ -1794,7 +2116,9 @@ impl Scene {
                         severity: LintSeverity::Warn,
                         code: "SELF_INTERSECTION".into(),
                         part: name.clone(),
-                        message: "self-intersecting surface (faces of one shell pass through each other)".into(),
+                        message:
+                            "self-intersecting surface (faces of one shell pass through each other)"
+                                .into(),
                     });
                 }
             }
@@ -1849,7 +2173,9 @@ impl Scene {
             });
         }
         for instances in self.instances.values() {
-            let Some(first) = instances.first() else { continue };
+            let Some(first) = instances.first() else {
+                continue;
+            };
             let local = first.mesh.aabb();
             for inst in instances {
                 entries.push(ContactMesh {
@@ -1918,8 +2244,12 @@ impl Scene {
         for (ia, ib) in candidate_pairs {
             let a = &entries[ia];
             let b = &entries[ib];
-            let (kind, dist) =
-                classify_contact(a.mesh(), b.mesh(), opts.grazing_ratio, opts.contact_tolerance);
+            let (kind, dist) = classify_contact(
+                a.mesh(),
+                b.mesh(),
+                opts.grazing_ratio,
+                opts.contact_tolerance,
+            );
             if kind != ContactKind::Disjoint || opts.report_disjoint {
                 contacts.push(PartContact {
                     a: a.name.into(),
@@ -1951,7 +2281,8 @@ impl Scene {
                 severity: LintSeverity::Warn,
                 code: "CONTACT_CHECK_INCOMPLETE".into(),
                 part: "scene".into(),
-                message: "contact check reached its pair budget; some pairs were not checked".into(),
+                message: "contact check reached its pair budget; some pairs were not checked"
+                    .into(),
             });
         }
 
@@ -2001,10 +2332,25 @@ mod tests {
         let mut s2 = Scene::new();
         s2.parts.insert("bad".into(), entry);
         let obs = s2.observe(1.0, None);
-        assert!(!obs.ok, "self-intersection must mark ok=false even when overlap is Unverified");
-        assert!(obs.text.starts_with("ERR [1.00ms]"), "obs.text={}", obs.text);
-        assert!(obs.warnings.iter().any(|w| w.contains("unverified")), "{:?}", obs.warnings);
-        assert!(obs.warnings.iter().any(|w| w.contains("self-intersecting")), "{:?}", obs.warnings);
+        assert!(
+            !obs.ok,
+            "self-intersection must mark ok=false even when overlap is Unverified"
+        );
+        assert!(
+            obs.text.starts_with("ERR [1.00ms]"),
+            "obs.text={}",
+            obs.text
+        );
+        assert!(
+            obs.warnings.iter().any(|w| w.contains("unverified")),
+            "{:?}",
+            obs.warnings
+        );
+        assert!(
+            obs.warnings.iter().any(|w| w.contains("self-intersecting")),
+            "{:?}",
+            obs.warnings
+        );
         assert_eq!(
             s2.parts.get("bad").unwrap().self_ix.get(),
             Some(&OverlapCheck::Overlap),
@@ -2029,13 +2375,19 @@ mod tests {
         // 2. Axis-aligned box wall-thickness extraction (zero-direction ray_hits_aabb NaN safety)
         //    and ULP-safe interpolated wall_p01 on <100-face meshes
         let feats = extract_features(&base);
-        let wt = feats.wall_thickness.expect("box should report wall thickness");
-        assert!(wt.min.is_finite() && (wt.min - 2.0).abs() < 1e-4, "wt={wt:?}");
+        let wt = feats
+            .wall_thickness
+            .expect("box should report wall thickness");
+        assert!(
+            wt.min.is_finite() && (wt.min - 2.0).abs() < 1e-4,
+            "wt={wt:?}"
+        );
         assert!(wt.p01 >= wt.min && wt.p01 <= wt.median && (wt.median - 3.0).abs() < 1e-4);
 
         // 3. Micrometer-scale GLB/STL/OBJ import round-trip without weld collapse
         let um_box = primitives::make_box(50.0, 40.0, 30.0, 1);
-        let glb = crate::export::write_glb_bytes_with_unit(&um_box, true, Unit::Micrometer).unwrap();
+        let glb =
+            crate::export::write_glb_bytes_with_unit(&um_box, true, Unit::Micrometer).unwrap();
         let re_glb = crate::import::read_glb_bytes(&glb).unwrap();
         let inv_glb = MeshInvariants::compute(&re_glb);
         let expected_m3 = 50e-6 * 40e-6 * 30e-6;
@@ -2067,13 +2419,19 @@ mod tests {
         bad_m.verts[c] = Vec3::new(-3.0, -3.0, -0.2);
         s_self.set_part("self_ix", bad_m).unwrap();
         let rep_self = s_self.lint(crate::invariants::LintOptions::default());
-        assert!(rep_self.findings.iter().any(|f| f.code == "SELF_INTERSECTION"));
+        assert!(rep_self
+            .findings
+            .iter()
+            .any(|f| f.code == "SELF_INTERSECTION"));
     }
 
     #[test]
     fn checkpoint_rollback_latest_and_fifo_eviction() {
         let mut s = Scene::new();
-        assert!(matches!(s.rollback_latest(), Err(SceneError::NoCheckpoints)));
+        assert!(matches!(
+            s.rollback_latest(),
+            Err(SceneError::NoCheckpoints)
+        ));
 
         s.add_box("p", 1.0, 1.0, 1.0, Vec3::ZERO).unwrap();
         s.checkpoint("before");
