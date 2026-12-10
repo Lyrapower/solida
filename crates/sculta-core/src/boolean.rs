@@ -880,33 +880,43 @@ fn emit_poly_tris(
 fn intern_tags(
     tags: &SmallVec<[Tag; 2]>,
     extra_tag: Option<&str>,
-    tag_table: &mut Vec<SmallVec<[Tag; 2]>>,
+    face_op_id: u32,
+    tag_table: &mut Vec<(SmallVec<[Tag; 2]>, u32)>,
 ) -> u32 {
-    // Fast-path lookup against existing unique tag sets (typically only 4-10 per mesh!)
+    // Fast-path lookup against existing unique (tag-set, op_id) pairs (typically only 4-10 per mesh!)
     let Some(et) = extra_tag else {
-        if let Some(pos) = tag_table.iter().position(|existing| existing.as_slice() == tags.as_slice()) {
+        if let Some(pos) = tag_table
+            .iter()
+            .position(|(existing, oid)| *oid == face_op_id && existing.as_slice() == tags.as_slice())
+        {
             return pos as u32;
         }
         let id = tag_table.len() as u32;
-        tag_table.push(tags.clone());
+        tag_table.push((tags.clone(), face_op_id));
         return id;
     };
     let has_et = tags.iter().any(|x| x == et);
     if has_et {
-        if let Some(pos) = tag_table.iter().position(|existing| existing.as_slice() == tags.as_slice()) {
+        if let Some(pos) = tag_table
+            .iter()
+            .position(|(existing, oid)| *oid == face_op_id && existing.as_slice() == tags.as_slice())
+        {
             return pos as u32;
         }
         let id = tag_table.len() as u32;
-        tag_table.push(tags.clone());
+        tag_table.push((tags.clone(), face_op_id));
         return id;
     }
     let mut full = tags.clone();
     full.push(Tag::from(et));
-    if let Some(pos) = tag_table.iter().position(|existing| existing.as_slice() == full.as_slice()) {
+    if let Some(pos) = tag_table
+        .iter()
+        .position(|(existing, oid)| *oid == face_op_id && existing.as_slice() == full.as_slice())
+    {
         return pos as u32;
     }
     let id = tag_table.len() as u32;
-    tag_table.push(full);
+    tag_table.push((full, face_op_id));
     id
 }
 
@@ -916,13 +926,15 @@ fn extract_tris(
     extra_tag: Option<&str>,
     mat_remap: &[u16],
     surf_offset: u32,
-    tag_table: &mut Vec<SmallVec<[Tag; 2]>>,
+    override_op_id: Option<u32>,
+    tag_table: &mut Vec<(SmallVec<[Tag; 2]>, u32)>,
 ) -> (Vec<Tri>, Vec<TriMeta>) {
     let cap = mesh.faces.len() * 2;
     let mut out = Vec::with_capacity(cap);
     let mut meta = Vec::with_capacity(cap);
     for (fi, f) in mesh.faces.iter().enumerate() {
-        let tid = intern_tags(&f.tags, extra_tag, tag_table);
+        let face_op_id = override_op_id.unwrap_or(f.op_id);
+        let tid = intern_tags(&f.tags, extra_tag, face_op_id, tag_table);
         let mid = if mat_remap.is_empty() {
             f.mat_id
         } else {
@@ -1483,7 +1495,7 @@ struct PreparedCsgA<'a> {
     /// Split triangles exactly along their intersection segments ([`split_tri_arrangement`]);
     /// off, every cut triangle goes to the plane splitter.
     arrangement: bool,
-    tag_table: Vec<SmallVec<[Tag; 2]>>,
+    tag_table: Vec<(SmallVec<[Tag; 2]>, u32)>,
     tag_table_a_len: usize,
     merged_mats: Vec<crate::mesh::Material>,
     b_mat_remap: Vec<u16>,
@@ -1553,10 +1565,10 @@ impl<'a> PreparedCsgA<'a> {
             }
         }
 
-        let mut tag_table: Vec<SmallVec<[Tag; 2]>> = Vec::with_capacity(16);
+        let mut tag_table: Vec<(SmallVec<[Tag; 2]>, u32)> = Vec::with_capacity(16);
         let (tris_a, meta_a, n_src_a, frozen) = match local {
             None => {
-                let (t, m) = extract_tris(a, nf_frame, None, &[], 0, &mut tag_table);
+                let (t, m) = extract_tris(a, nf_frame, None, &[], 0, None, &mut tag_table);
                 let n = t.len();
                 (t, m, n, Frozen { keys: Vec::new(), edges: Vec::new() })
             }
@@ -1597,7 +1609,13 @@ impl<'a> PreparedCsgA<'a> {
     fn run(&mut self, b: &PolyMesh, op: BoolOp, b_tag: Option<&str>, op_id: u32) -> (PolyMesh, usize) {
         if self.tris_a.is_empty() {
             let m = match op {
-                BoolOp::Union => b.clone(),
+                BoolOp::Union => {
+                    let mut out = b.clone();
+                    for f in &mut out.faces {
+                        f.op_id = op_id;
+                    }
+                    out
+                }
                 BoolOp::Difference | BoolOp::Intersect => PolyMesh::new(),
             };
             let bad = count_bad_edges(&m, &NO_FROZEN);
@@ -1612,6 +1630,7 @@ impl<'a> PreparedCsgA<'a> {
             b_tag,
             &self.b_mat_remap,
             b_surf_offset,
+            Some(op_id),
             &mut self.tag_table,
         );
         if tris_b.is_empty() {
@@ -1715,6 +1734,16 @@ impl<'a> PreparedCsgA<'a> {
         m.materials = self.merged_mats.clone();
         m.smooth_angle_deg = self.a.smooth_angle_deg;
         m.weighted_normals = self.a.weighted_normals;
+        m.pivot = self.a.pivot;
+        m.render_meta = self.a.render_meta.clone();
+        if m.tangent_mode().is_none() {
+            if let Some(tm) = b.tangent_mode() {
+                m.set_tangent_mode(Some(tm));
+            }
+        }
+        for anchor in b.decal_anchors() {
+            m.add_decal_anchor(anchor.clone());
+        }
         if !self.a.surfaces.is_empty() || !b.surfaces.is_empty() {
             m.surfaces.reserve(self.a.surfaces.len() + b.surfaces.len());
             m.surfaces.extend_from_slice(&self.a.surfaces);
@@ -2407,14 +2436,14 @@ fn extract_tris_of(
     mesh: &PolyMesh,
     faces: &[usize],
     nf_frame: &NormFrame,
-    tag_table: &mut Vec<SmallVec<[Tag; 2]>>,
+    tag_table: &mut Vec<(SmallVec<[Tag; 2]>, u32)>,
 ) -> (Vec<Tri>, Vec<TriMeta>) {
     let cap = faces.len() * 2;
     let mut out = Vec::with_capacity(cap);
     let mut meta = Vec::with_capacity(cap);
     for &fi in faces {
         let f = &mesh.faces[fi];
-        let tid = intern_tags(&f.tags, None, tag_table);
+        let tid = intern_tags(&f.tags, None, f.op_id, tag_table);
         let tm = TriMeta {
             tag_idx: tid,
             mat_id: f.mat_id,
@@ -2458,8 +2487,8 @@ fn extract_tris_geom_only(
 
 fn assemble_clean_mesh(
     out_tris: Vec<OutTri>,
-    tag_table: &[SmallVec<[Tag; 2]>],
-    op_id: u32,
+    tag_table: &[(SmallVec<[Tag; 2]>, u32)],
+    fallback_op_id: u32,
     fz: &Frozen,
 ) -> (PolyMesh, usize) {
     let mut m = PolyMesh::new();
@@ -2557,9 +2586,11 @@ fn assemble_clean_mesh(
     }
     for f in &mut m.faces {
         let tid = f.op_id as usize;
-        f.op_id = op_id;
-        if let Some(tags) = tag_table.get(tid) {
+        if let Some((tags, face_op_id)) = tag_table.get(tid) {
+            f.op_id = *face_op_id;
             f.tags = tags.clone();
+        } else {
+            f.op_id = fallback_op_id;
         }
     }
     (m, bad)
@@ -4939,6 +4970,15 @@ fn boolean_op_unchecked_core(
     op_id: u32,
     arrangement: bool,
 ) -> Result<(PolyMesh, Provenance, Option<SavedSplice>), String> {
+    let op_id = {
+        let a = a_op.as_ref();
+        if a.faces.is_empty() {
+            op_id
+        } else {
+            let max_a = a.faces.iter().map(|f| f.op_id).max().unwrap_or(0);
+            op_id.max(max_a.saturating_add(1))
+        }
+    };
     let (bb_a, a_valid) = {
         let a = a_op.as_ref();
         let bb = a.aabb();
@@ -4981,7 +5021,11 @@ fn boolean_op_unchecked_core(
             match op {
                 BoolOp::Union => {
                     let mut out = a_op.as_ref().clone();
+                    let start_f = out.faces.len();
                     out.append_mesh(b);
+                    for f in &mut out.faces[start_f..] {
+                        f.op_id = op_id;
+                    }
                     out
                 }
                 BoolOp::Difference => a_op.as_ref().clone(),

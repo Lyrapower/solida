@@ -178,7 +178,9 @@ impl Pivot {
             "origin" | "world" => Ok(Pivot::Origin),
             "center" | "centre" => Ok(Pivot::Center),
             "base" | "bottom" => Ok(Pivot::Base),
-            other => Err(format!("unknown pivot '{other}' (expected origin, center, base, or a point (x,y,z))")),
+            other => Err(format!(
+                "unknown pivot '{other}' (expected origin, center, base, or a point (x,y,z))"
+            )),
         }
     }
 
@@ -193,7 +195,11 @@ impl Pivot {
                 }
                 let bb = mesh.aabb();
                 let c = (bb.min + bb.max) * 0.5;
-                if *self == Pivot::Base { Vec3::new(c.x, c.y, bb.min.z) } else { c }
+                if *self == Pivot::Base {
+                    Vec3::new(c.x, c.y, bb.min.z)
+                } else {
+                    c
+                }
             }
         }
     }
@@ -206,6 +212,232 @@ impl Pivot {
             Pivot::Base => "base".into(),
             Pivot::Point(p) => format!("({}, {}, {})", p[0], p[1], p[2]),
         }
+    }
+}
+
+/// Optional rendering & decal metadata boxed on [`PolyMesh`] so intermediate CSG primitives
+/// pay only 8 bytes and zero heap allocations when unused.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct MeshRenderMeta {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tangent_mode: Option<TangentMode>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub decal_anchors: Vec<DecalAnchor>,
+}
+/// Tangent-frame generation policy for glTF 2.0 `TANGENT` (`VEC4`) export.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum TangentMode {
+    /// MikkTSpace-style UV-derivative tangent frame weighted by corner opening angle.
+    Mikk,
+    /// Analytic circumferential/radial spun-metal tangent frame (`T = normalize(axis × (p - origin))`
+    /// orthogonalized against `N`) around `(origin, axis)`.
+    Radial { origin: Vec3, axis: Vec3 },
+}
+
+/// Oriented bounding-box (OBB) projection frame for compositing high-DPI 2D decals
+/// (e.g. from Clipen) onto 3D surfaces at render or texture-bake time.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DecalAnchor {
+    pub name: String,
+    /// Anchor center on/near the target surface in model coordinates.
+    pub origin: Vec3,
+    /// Outward unit surface normal (`+Z` of the decal frame; projection shoots along `-normal`).
+    pub normal: Vec3,
+    /// Unit artwork "up" vector (`+Y` of the 2D decal, orthogonal to `normal`).
+    pub up: Vec3,
+    /// `[width, height, depth]` of the projection OBB in model units.
+    pub size: [f64; 3],
+    /// Optional compositor preset or tag (e.g. `"silkscreen"`, `"foil_sticker"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+}
+
+impl DecalAnchor {
+    /// Construct a validated, orthonormalized [`DecalAnchor`].
+    ///
+    /// # Errors
+    /// Returns an error if `name` is empty, coordinates/dimensions are non-finite or non-positive,
+    /// `normal` is zero-length, or an explicit `up` vector is parallel to `normal`.
+    pub fn try_new(
+        name: impl Into<String>,
+        origin: Vec3,
+        normal: Vec3,
+        up: Option<Vec3>,
+        size: [f64; 3],
+        mode: Option<String>,
+    ) -> Result<Self, String> {
+        let name = name.into();
+        if name.trim().is_empty() {
+            return Err("decal_anchor: name must not be empty".into());
+        }
+        if !origin.is_finite()
+            || !normal.is_finite()
+            || !size.iter().all(|x| x.is_finite() && *x > 1e-9)
+        {
+            return Err(format!(
+                "decal_anchor '{name}': origin, normal, and positive size=[w,h,d] must be finite"
+            ));
+        }
+        let n_len = normal.len();
+        if n_len <= 1e-12 {
+            return Err(format!(
+                "decal_anchor '{name}': normal vector must be non-zero"
+            ));
+        }
+        let n = normal / n_len;
+        let u = if let Some(u_raw) = up {
+            if !u_raw.is_finite() || u_raw.len_sq() <= 1e-18 {
+                return Err(format!(
+                    "decal_anchor '{name}': up vector must be finite and non-zero"
+                ));
+            }
+            let proj = u_raw - n * n.dot(u_raw);
+            let pl = proj.len();
+            if pl <= 1e-9 {
+                return Err(format!(
+                    "decal_anchor '{name}': up vector ({:.3},{:.3},{:.3}) cannot be parallel to normal ({:.3},{:.3},{:.3})",
+                    u_raw.x, u_raw.y, u_raw.z, n.x, n.y, n.z
+                ));
+            }
+            proj / pl
+        } else {
+            let seed = if n.z.abs() > 0.9 { Vec3::Y } else { Vec3::Z };
+            (seed - n * n.dot(seed)).normalized()
+        };
+        Ok(Self {
+            name,
+            origin,
+            normal: n,
+            up: u,
+            size,
+            mode: mode.filter(|s| !s.trim().is_empty()),
+        })
+    }
+
+    /// Right-handed artwork `+X` basis vector (`right × up == normal`).
+    #[inline]
+    #[must_use]
+    pub fn right(&self) -> Vec3 {
+        self.up.cross(self.normal).normalized()
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn translated(&self, delta: Vec3) -> Self {
+        let mut out = self.clone();
+        out.origin += delta;
+        out
+    }
+
+    #[must_use]
+    pub fn rotated_mat3(&self, m: &[[f64; 3]; 3]) -> Self {
+        let n = self.normal.mul_mat3(m).normalized();
+        let u_raw = self.up.mul_mat3(m);
+        let u_proj = u_raw - n * n.dot(u_raw);
+        let u = if u_proj.len_sq() > 1e-18 {
+            u_proj.normalized()
+        } else {
+            let seed = if n.z.abs() > 0.9 { Vec3::Y } else { Vec3::Z };
+            (seed - n * n.dot(seed)).normalized()
+        };
+        Self {
+            name: self.name.clone(),
+            origin: self.origin.mul_mat3(m),
+            normal: n,
+            up: u,
+            size: self.size,
+            mode: self.mode.clone(),
+        }
+    }
+
+    #[must_use]
+    pub fn scaled(&self, s: Vec3) -> Self {
+        let r0 = self.right();
+        let scale_vec = |v: Vec3| Vec3::new(v.x * s.x, v.y * s.y, v.z * s.z);
+        let sx_r = scale_vec(r0).len().max(1e-12);
+        let sy_u = scale_vec(self.up).len().max(1e-12);
+        let sz_n = scale_vec(self.normal).len().max(1e-12);
+
+        // Surface normal transforms by inverse-transpose (reflecting across negative axes).
+        let n_cof = Vec3::new(
+            if s.x.abs() > 1e-12 {
+                self.normal.x / s.x
+            } else {
+                self.normal.x
+            },
+            if s.y.abs() > 1e-12 {
+                self.normal.y / s.y
+            } else {
+                self.normal.y
+            },
+            if s.z.abs() > 1e-12 {
+                self.normal.z / s.z
+            } else {
+                self.normal.z
+            },
+        );
+        let n = if n_cof.len_sq() > 1e-18 {
+            n_cof.normalized()
+        } else {
+            self.normal
+        };
+        let u_sc = scale_vec(self.up);
+        let u_proj = u_sc - n * n.dot(u_sc);
+        let u = if u_proj.len_sq() > 1e-18 {
+            u_proj.normalized()
+        } else {
+            let seed = if n.z.abs() > 0.9 { Vec3::Y } else { Vec3::Z };
+            (seed - n * n.dot(seed)).normalized()
+        };
+        Self {
+            name: self.name.clone(),
+            origin: scale_vec(self.origin),
+            normal: n,
+            up: u,
+            size: [
+                self.size[0] * sx_r,
+                self.size[1] * sy_u,
+                self.size[2] * sz_n,
+            ],
+            mode: self.mode.clone(),
+        }
+    }
+
+    /// Serialize this anchor into glTF 2.0 JSON coordinates (scaled to metres, and rotated to Y-up when `yup`).
+    #[must_use]
+    pub fn to_gltf_json(
+        &self,
+        yup: bool,
+        meters_per_unit: f64,
+        part: Option<&str>,
+    ) -> serde_json::Value {
+        let conv = |v: Vec3| -> [f64; 3] {
+            if yup {
+                [v.x, v.z, -v.y]
+            } else {
+                [v.x, v.y, v.z]
+            }
+        };
+        let r = self.right();
+        let mut obj = serde_json::json!({
+            "name": self.name,
+            "origin": conv(self.origin * meters_per_unit),
+            "right": conv(r),
+            "up": conv(self.up),
+            "normal": conv(self.normal),
+            "size": [
+                self.size[0] * meters_per_unit,
+                self.size[1] * meters_per_unit,
+                self.size[2] * meters_per_unit,
+            ],
+        });
+        if let Some(p) = part {
+            obj["part"] = serde_json::json!(p);
+        }
+        if let Some(ref m) = self.mode {
+            obj["mode"] = serde_json::json!(m);
+        }
+        obj
     }
 }
 
@@ -295,7 +527,11 @@ impl Face {
 /// Canonical undirected edge key (min_v, max_v).
 #[inline]
 pub fn edge_key(a: usize, b: usize) -> (usize, usize) {
-    if a < b { (a, b) } else { (b, a) }
+    if a < b {
+        (a, b)
+    } else {
+        (b, a)
+    }
 }
 
 /// Adjacency index computed on demand for O(1) topological queries.
@@ -320,6 +556,9 @@ pub struct PolyMesh {
     /// Per-part export pivot; `None` falls back to the scene's export default.
     #[serde(default)]
     pub pivot: Option<Pivot>,
+    /// Optional explicit tangent-frame policy and named OBB decal projection frames.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub render_meta: Option<Box<MeshRenderMeta>>,
     #[serde(default)]
     pub surfaces: Vec<AnalyticSurface>,
     next_lineage: LineageId,
@@ -388,10 +627,91 @@ impl PolyMesh {
             smooth_angle_deg: Some(DEFAULT_SMOOTH_ANGLE_DEG),
             weighted_normals: true,
             pivot: None,
+            render_meta: None,
             surfaces: Vec::new(),
             next_lineage: 1,
             si_cert: None,
             manifold_cert: None,
+        }
+    }
+
+    /// Explicit tangent-frame generation mode, if configured.
+    #[inline]
+    #[must_use]
+    pub fn tangent_mode(&self) -> Option<TangentMode> {
+        self.render_meta.as_ref().and_then(|m| m.tangent_mode)
+    }
+
+    /// Set or clear the explicit tangent-frame generation mode.
+    pub fn set_tangent_mode(&mut self, mode: Option<TangentMode>) {
+        match mode {
+            Some(tm) => {
+                self.render_meta
+                    .get_or_insert_with(|| Box::new(MeshRenderMeta::default()))
+                    .tangent_mode = Some(tm);
+            }
+            None => {
+                if let Some(ref mut meta) = self.render_meta {
+                    meta.tangent_mode = None;
+                    if meta.decal_anchors.is_empty() {
+                        self.render_meta = None;
+                    }
+                }
+            }
+        }
+    }
+
+    /// Attached oriented bounding-box (OBB) decal projection frames.
+    #[inline]
+    #[must_use]
+    pub fn decal_anchors(&self) -> &[DecalAnchor] {
+        self.render_meta
+            .as_ref()
+            .map_or(&[], |m| m.decal_anchors.as_slice())
+    }
+
+    /// Infer a revolution `(origin, axis)` from this mesh's active analytic quadric surfaces
+    /// (falling back to `(aabb.center(), +Z)` when no revolved surface is tagged).
+    #[must_use]
+    pub fn infer_radial_axis(&self) -> (Vec3, Vec3) {
+        for f in &self.faces {
+            if let Some(sr) = f.surface {
+                if let Some(&surf) = self.surfaces.get(sr.id as usize) {
+                    match surf {
+                        AnalyticSurface::Cylinder { origin, axis, .. }
+                        | AnalyticSurface::Cone { origin, axis, .. } => {
+                            if axis.len_sq() > 1e-12 {
+                                return (origin, axis.normalized());
+                            }
+                        }
+                        AnalyticSurface::Torus { center, axis, .. } => {
+                            if axis.len_sq() > 1e-12 {
+                                return (center, axis.normalized());
+                            }
+                        }
+                        AnalyticSurface::Plane { .. } | AnalyticSurface::Sphere { .. } => {}
+                    }
+                }
+            }
+        }
+        let c = if self.verts.is_empty() {
+            Vec3::ZERO
+        } else {
+            self.aabb().center()
+        };
+        (c, Vec3::Z)
+    }
+
+    /// Attach or replace a named [`DecalAnchor`] on this mesh.
+    pub fn add_decal_anchor(&mut self, anchor: DecalAnchor) {
+        let anchors = &mut self
+            .render_meta
+            .get_or_insert_with(|| Box::new(MeshRenderMeta::default()))
+            .decal_anchors;
+        if let Some(existing) = anchors.iter_mut().find(|a| a.name == anchor.name) {
+            *existing = anchor;
+        } else {
+            anchors.push(anchor);
         }
     }
 
@@ -512,11 +832,81 @@ impl PolyMesh {
         let cos_thresh = self
             .smooth_angle_deg
             .map(|deg| deg.clamp(0.0, 180.0).to_radians().cos());
-        let face_area: Vec<f64> = if self.weighted_normals || any_degen {
+        let raw_area: Vec<f64> = if self.weighted_normals || any_degen {
             (0..nf).map(|fi| self.face_area(fi).max(1e-12)).collect()
         } else {
             vec![1.0; nf]
         };
+        let is_bevel_face: Vec<bool> = if self.weighted_normals {
+            self.faces
+                .iter()
+                .map(|f| f.has_tag("bevel") || f.has_tag("bevel_corner"))
+                .collect()
+        } else {
+            vec![false; nf]
+        };
+
+        // Group edge-connected coplanar faces (`dihedral < ~0.08°`) with matching bevel-ness so
+        // boolean triangulation into uneven sliver triangles never skews planar CAD shading normals.
+        let (face_eff_n, face_eff_area): (Vec<Vec3>, Vec<f64>) =
+            if self.weighted_normals && cos_thresh.is_some() && nf > 0 {
+                let adj = self.build_adjacency();
+                let mut cid = vec![usize::MAX; nf];
+                let mut c_area: Vec<f64> = Vec::new();
+                let mut c_nrm: Vec<Vec3> = Vec::new();
+                let mut queue: Vec<usize> = Vec::new();
+                for seed in 0..nf {
+                    if cid[seed] != usize::MAX {
+                        continue;
+                    }
+                    let id = c_area.len();
+                    cid[seed] = id;
+                    let n_seed = face_n[seed];
+                    if n_seed.len_sq() <= 1e-18 {
+                        c_area.push(raw_area[seed]);
+                        c_nrm.push(Vec3::ZERO);
+                        continue;
+                    }
+                    let bev_seed = is_bevel_face[seed];
+                    let mut sum_a = 0.0;
+                    let mut sum_n = Vec3::ZERO;
+                    queue.clear();
+                    queue.push(seed);
+                    while let Some(cur) = queue.pop() {
+                        let a = raw_area[cur];
+                        sum_a += a;
+                        sum_n += face_n[cur] * a;
+                        let verts = &self.faces[cur].verts;
+                        let m = verts.len();
+                        for i in 0..m {
+                            let ek = edge_key(verts[i], verts[(i + 1) % m]);
+                            if let Some(inc) = adj.edge_faces.get(&ek) {
+                                for &nb in inc {
+                                    if cid[nb] == usize::MAX
+                                        && is_bevel_face[nb] == bev_seed
+                                        && face_n[nb].len_sq() > 1e-18
+                                        && n_seed.dot(face_n[nb]) >= 1.0 - 1e-6
+                                    {
+                                        cid[nb] = id;
+                                        queue.push(nb);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    c_area.push(sum_a.max(1e-12));
+                    c_nrm.push(if sum_n.len_sq() > 1e-18 {
+                        sum_n.normalized()
+                    } else {
+                        n_seed
+                    });
+                }
+                let eff_n = (0..nf).map(|fi| c_nrm[cid[fi]]).collect();
+                let eff_a = (0..nf).map(|fi| c_area[cid[fi]]).collect();
+                (eff_n, eff_a)
+            } else {
+                (face_n, raw_area.clone())
+            };
 
         // Flat CSR vertex -> incident `(face_idx, global_corner_idx)` table (2 allocations vs V Vecs).
         let nv = self.verts.len();
@@ -544,11 +934,11 @@ impl PolyMesh {
             }
         }
 
-        // Precompute `(area * opening_angle) * face_n` once per corner instead of `valence` times!
+        // Precompute `(area * opening_angle) * face_eff_n` once per corner instead of `valence` times!
         let mut corner_weighted_n = vec![Vec3::ZERO; total_corners];
         let mut fn_valid = vec![false; nf];
         for (fi, f) in self.faces.iter().enumerate() {
-            let fn0 = face_n[fi];
+            let fn0 = face_eff_n[fi];
             if fn0.len_sq() <= 1e-18 {
                 continue;
             }
@@ -557,7 +947,7 @@ impl PolyMesh {
                 let base = face_offsets[fi];
                 let k = f.verts.len();
                 let w_base = if self.weighted_normals {
-                    face_area[fi]
+                    face_eff_area[fi]
                 } else {
                     1.0
                 };
@@ -583,7 +973,7 @@ impl PolyMesh {
                 for &(nfi_u32, _) in &v_inc[v_ptr[vi] as usize..v_ptr[vi + 1] as usize] {
                     let nfi = nfi_u32 as usize;
                     if fn_valid[nfi] {
-                        acc += face_n[nfi] * face_area[nfi];
+                        acc += face_eff_n[nfi] * raw_area[nfi];
                     }
                 }
             }
@@ -592,18 +982,45 @@ impl PolyMesh {
 
         let mut flat = Vec::with_capacity(total_corners);
         for (fi, f) in self.faces.iter().enumerate() {
-            let fn0 = face_n[fi];
+            let fn0 = face_eff_n[fi];
             let fn0_valid = fn_valid[fi];
             for &vi in &f.verts {
                 let mut acc = Vec3::ZERO;
                 if let Some(ct) = cos_thresh {
                     let thresh = ct - 1e-6;
                     if fn0_valid && vi < nv {
-                        for &(nfi_u32, ngci_u32) in
-                            &v_inc[v_ptr[vi] as usize..v_ptr[vi + 1] as usize]
-                        {
+                        let inc = &v_inc[v_ptr[vi] as usize..v_ptr[vi + 1] as usize];
+                        let (mut max_primary_area, mut max_any_area) = (0.0f64, 0.0f64);
+                        if self.weighted_normals {
+                            for &(nfi_u32, _) in inc {
+                                let nfi = nfi_u32 as usize;
+                                if fn_valid[nfi] && fn0.dot(face_eff_n[nfi]) >= thresh {
+                                    let a = face_eff_area[nfi];
+                                    max_any_area = max_any_area.max(a);
+                                    if !is_bevel_face[nfi] {
+                                        max_primary_area = max_primary_area.max(a);
+                                    }
+                                }
+                            }
+                        }
+                        for &(nfi_u32, ngci_u32) in inc {
                             let nfi = nfi_u32 as usize;
-                            if fn_valid[nfi] && fn0.dot(face_n[nfi]) >= thresh {
+                            if fn_valid[nfi] && fn0.dot(face_eff_n[nfi]) >= thresh {
+                                if self.weighted_normals {
+                                    // G1 fillet-rail & dominant CAD plane normal locking:
+                                    // Primary (non-bevel) CAD planes never absorb chord error from
+                                    // `bevel` strips or micro-chamfers >= 16x smaller in coplanar area,
+                                    // while adjacent fillet rail corners snap cleanly to the primary plane.
+                                    if max_primary_area > 0.0 {
+                                        if is_bevel_face[nfi]
+                                            || face_eff_area[nfi] * 16.0 < max_primary_area
+                                        {
+                                            continue;
+                                        }
+                                    } else if face_eff_area[nfi] * 16.0 < max_any_area {
+                                        continue;
+                                    }
+                                }
                                 acc += corner_weighted_n[ngci_u32 as usize];
                             }
                         }
@@ -686,7 +1103,6 @@ impl PolyMesh {
             }
             return out;
         }
-
         let normal = self.face_normal(fi);
         if normal.len_sq() < 1e-18 {
             return out;
@@ -814,7 +1230,12 @@ impl PolyMesh {
         idx
     }
 
-    pub fn add_face(&mut self, verts: impl Into<SmallVec<[usize; 4]>>, op_id: u32, tag: Option<&str>) -> usize {
+    pub fn add_face(
+        &mut self,
+        verts: impl Into<SmallVec<[usize; 4]>>,
+        op_id: u32,
+        tag: Option<&str>,
+    ) -> usize {
         let lid = self.alloc_lineage();
         let mut f = Face::new(verts, lid, op_id);
         if let Some(t) = tag {
@@ -1050,6 +1471,7 @@ impl PolyMesh {
         out.smooth_angle_deg = self.smooth_angle_deg;
         out.weighted_normals = self.weighted_normals;
         out.pivot = self.pivot;
+        out.render_meta = self.render_meta.clone();
         out.surfaces = self.surfaces.clone();
         out.next_lineage = self.next_lineage;
         for (fi, f) in self.faces.iter().enumerate() {
@@ -1090,6 +1512,17 @@ impl PolyMesh {
         }
         for s in &mut self.surfaces {
             *s = s.translated(delta);
+        }
+        if let Some(ref mut meta) = self.render_meta {
+            if let Some(TangentMode::Radial { origin, axis }) = meta.tangent_mode {
+                meta.tangent_mode = Some(TangentMode::Radial {
+                    origin: origin + delta,
+                    axis,
+                });
+            }
+            for a in &mut meta.decal_anchors {
+                *a = a.translated(delta);
+            }
         }
         if had_mf && self.verts.iter().all(|v| v.is_finite()) {
             self.add_certificates(false, true);
@@ -1136,6 +1569,21 @@ impl PolyMesh {
                 }
             }
         }
+        if let Some(ref mut meta) = self.render_meta {
+            if let Some(TangentMode::Radial { origin, axis }) = meta.tangent_mode {
+                let scaled_orig = Vec3::new(origin.x * s.x, origin.y * s.y, origin.z * s.z);
+                let scaled_axis = Vec3::new(axis.x * s.x, axis.y * s.y, axis.z * s.z);
+                if scaled_axis.len_sq() > 1e-18 {
+                    meta.tangent_mode = Some(TangentMode::Radial {
+                        origin: scaled_orig,
+                        axis: scaled_axis.normalized(),
+                    });
+                }
+            }
+            for a in &mut meta.decal_anchors {
+                *a = a.scaled(s);
+            }
+        }
     }
 
     pub fn rotate_deg(&mut self, rx: f64, ry: f64, rz: f64) {
@@ -1146,6 +1594,22 @@ impl PolyMesh {
         }
         for s in &mut self.surfaces {
             *s = s.rotated_mat3(&m);
+        }
+        if let Some(ref mut meta) = self.render_meta {
+            if let Some(TangentMode::Radial { origin, axis }) = meta.tangent_mode {
+                let rot_ax = axis.mul_mat3(&m);
+                meta.tangent_mode = Some(TangentMode::Radial {
+                    origin: origin.mul_mat3(&m),
+                    axis: if rot_ax.len_sq() > 1e-18 {
+                        rot_ax.normalized()
+                    } else {
+                        axis
+                    },
+                });
+            }
+            for a in &mut meta.decal_anchors {
+                *a = a.rotated_mat3(&m);
+            }
         }
         if had_mf && self.verts.iter().all(|v| v.is_finite()) {
             self.add_certificates(false, true);
@@ -1288,7 +1752,10 @@ impl PolyMesh {
         self.verts.extend_from_slice(&other.verts);
         let surf_offset = self.surfaces.len() as u32;
         self.surfaces.extend_from_slice(&other.surfaces);
-        let default_other_mat = if other.materials.is_empty() && !self.materials.is_empty() && !other.faces.is_empty() {
+        let default_other_mat = if other.materials.is_empty()
+            && !self.materials.is_empty()
+            && !other.faces.is_empty()
+        {
             Some(self.add_material(Material::default()))
         } else {
             None
@@ -1299,7 +1766,11 @@ impl PolyMesh {
             if self.materials.is_empty() && !self.faces.is_empty() {
                 self.materials.push(Material::default());
             }
-            other.materials.iter().map(|m| self.add_material(m.clone())).collect()
+            other
+                .materials
+                .iter()
+                .map(|m| self.add_material(m.clone()))
+                .collect()
         };
         for f in &other.faces {
             let mut nf = f.clone();
@@ -1316,6 +1787,14 @@ impl PolyMesh {
             }
             nf.lineage = self.alloc_lineage();
             self.faces.push(nf);
+        }
+        if self.tangent_mode().is_none() {
+            if let Some(tm) = other.tangent_mode() {
+                self.set_tangent_mode(Some(tm));
+            }
+        }
+        for anchor in other.decal_anchors() {
+            self.add_decal_anchor(anchor.clone());
         }
     }
 

@@ -767,9 +767,7 @@ pub fn make_pipe(r_out: f64, r_in: f64, height: f64, segs: usize, op_id: u32) ->
     Ok(m)
 }
 
-/// Resample a closed 2D CCW polygon uniformly by perimeter arc-length to `n` vertices,
-/// phase-aligned so vertex 0 sits closest to angle 0 (+X from centroid) to prevent loft twist.
-fn resample_closed_2d(pts_raw: &[(f64, f64)], n: usize) -> Result<Vec<(f64, f64)>, String> {
+fn normalize_ccw_2d(pts_raw: &[(f64, f64)]) -> Result<Vec<(f64, f64)>, String> {
     if pts_raw.len() < 3 {
         return Err("loft profile requires at least 3 2D points".into());
     }
@@ -793,6 +791,23 @@ fn resample_closed_2d(pts_raw: &[(f64, f64)], n: usize) -> Result<Vec<(f64, f64)
     } else {
         pts_raw.to_vec()
     };
+    let mut total = 0.0f64;
+    for i in 0..m {
+        let a = pts[i];
+        let b = pts[(i + 1) % m];
+        total += (b.0 - a.0).hypot(b.1 - a.1);
+    }
+    if total < 1e-9 {
+        return Err("loft profile has zero perimeter".into());
+    }
+    Ok(pts)
+}
+
+/// Resample a closed 2D CCW polygon uniformly by perimeter arc-length to `n` vertices,
+/// phase-aligned so vertex 0 sits closest to angle 0 (+X from centroid) to prevent loft twist.
+fn resample_closed_2d(pts_raw: &[(f64, f64)], n: usize) -> Result<Vec<(f64, f64)>, String> {
+    let pts = normalize_ccw_2d(pts_raw)?;
+    let m = pts.len();
     let mut cum = Vec::with_capacity(m + 1);
     let mut total = 0.0f64;
     cum.push(total);
@@ -801,9 +816,6 @@ fn resample_closed_2d(pts_raw: &[(f64, f64)], n: usize) -> Result<Vec<(f64, f64)
         let b = pts[(i + 1) % m];
         total += (b.0 - a.0).hypot(b.1 - a.1);
         cum.push(total);
-    }
-    if total < 1e-9 {
-        return Err("loft profile has zero perimeter".into());
     }
     let mut sampled = Vec::with_capacity(n);
     let mut seg = 0usize;
@@ -890,7 +902,6 @@ pub fn make_loft_ext(
             return Err("loft section z elevation must be finite".into());
         }
     }
-    let segs = segs.clamp(8, 128);
     let mut ordered = sections.to_vec();
     ordered.sort_by(|a, b| a.0.total_cmp(&b.0));
     if let Some(pair) = ordered.windows(2).find(|pair| pair[0].0 == pair[1].0) {
@@ -900,9 +911,28 @@ pub fn make_loft_ext(
         ));
     }
 
+    let k0 = ordered[0].1.len();
+    let all_same_k = k0 >= 3 && ordered.iter().all(|(_, p)| p.len() == k0);
+    if segs == 0 && !all_same_k {
+        return Err(
+            "loft exact=true requires all cross-section profiles to have the same vertex count"
+                .into(),
+        );
+    }
+    let exact_corners = all_same_k && (segs == 0 || (segs == k0 && k0 < 16));
+    let segs = if exact_corners {
+        k0
+    } else {
+        segs.clamp(8, 128)
+    };
+
     let mut rings_2d: Vec<(f64, Vec<(f64, f64)>)> = Vec::with_capacity(ordered.len());
     for (z, prof) in &ordered {
-        let mut resampled = resample_closed_2d(prof, segs)?;
+        let mut resampled = if exact_corners {
+            normalize_ccw_2d(prof)?
+        } else {
+            resample_closed_2d(prof, segs)?
+        };
         if align {
             if let Some((_, prev)) = rings_2d.last() {
                 align_ring_to_prev(prev, &mut resampled);
