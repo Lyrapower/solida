@@ -402,7 +402,6 @@ fn compute_group_tangents(
 /// strictly unit-length normals for compact, engine-clean glTF 2.0 export.
 /// Positions are scaled by `scale` (`unit.meters_per_unit()`) to glTF metres.
 fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbPrim> {
-    use std::collections::HashMap;
     let pos_quant = 1e6 / scale.clamp(1e-12, 1.0);
     let conv = |p: Vec3| -> [f32; 3] {
         if yup {
@@ -431,12 +430,14 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
     };
     let mut group_has_uvs = vec![force_tangents; num_groups];
     let mut group_has_colors = vec![false; num_groups];
+    let mut group_face_counts = vec![0usize; num_groups];
     for f in &mesh.faces {
         let gid = if has_mats {
             (f.mat_id as usize).min(num_groups - 1)
         } else {
             0
         };
+        group_face_counts[gid] += 1;
         if !f.uvs.is_empty() && f.uvs.len() == f.verts.len() {
             group_has_uvs[gid] = true;
         }
@@ -444,9 +445,35 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
             group_has_colors[gid] = true;
         }
     }
-    let corner_normals = mesh.compute_corner_normals();
+    let (corner_normals_flat, corner_offsets) = mesh.compute_corner_normals_flat();
 
     type WeldKey = ([i64; 3], [i64; 3], [u32; 2], [u16; 4]);
+
+    #[inline]
+    fn hash_weld_key(k: &WeldKey) -> u64 {
+        let mut h = (k.0[0] as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ (k.0[1] as u64)
+                .rotate_left(17)
+                .wrapping_mul(0xBF58_476D_1CE4_E5B9)
+            ^ (k.0[2] as u64)
+                .rotate_left(34)
+                .wrapping_mul(0x94D0_49BB_1331_11EB);
+        h ^= (k.1[0] as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93)
+            ^ (k.1[1] as u64)
+                .rotate_left(23)
+                .wrapping_mul(0xA076_1D64_78BD_642F)
+            ^ (k.1[2] as u64)
+                .rotate_left(41)
+                .wrapping_mul(0xE703_7ED1_A0B4_28DB);
+        h ^= ((k.2[0] as u64) | ((k.2[1] as u64) << 32)).wrapping_mul(0x8EBC_6AF0_9C88_C6E3);
+        let col64 = (k.3[0] as u64)
+            | ((k.3[1] as u64) << 16)
+            | ((k.3[2] as u64) << 32)
+            | ((k.3[3] as u64) << 48);
+        h ^= col64.wrapping_mul(0x5899_65CC_7537_4CC3);
+        h ^ (h >> 32)
+    }
+
     struct GroupBuilder {
         positions: Vec<[f32; 3]>,
         normals: Vec<[f32; 3]>,
@@ -455,19 +482,60 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
         indices: Vec<u32>,
         bmin: [f32; 3],
         bmax: [f32; 3],
-        cache: HashMap<WeldKey, u32>,
+        keys: Vec<WeldKey>,
+        slots: Vec<u32>,
+        mask: usize,
+    }
+
+    impl GroupBuilder {
+        fn with_face_hint(nf: usize, has_uvs: bool, has_cols: bool) -> Self {
+            let v_est = nf * 4;
+            let cap = (v_est * 2).next_power_of_two().max(64);
+            Self {
+                positions: Vec::with_capacity(v_est),
+                normals: Vec::with_capacity(v_est),
+                uvs: if has_uvs {
+                    Vec::with_capacity(v_est)
+                } else {
+                    Vec::new()
+                },
+                colors: if has_cols {
+                    Vec::with_capacity(v_est)
+                } else {
+                    Vec::new()
+                },
+                indices: Vec::with_capacity(nf * 6),
+                bmin: [f32::INFINITY; 3],
+                bmax: [f32::NEG_INFINITY; 3],
+                keys: Vec::with_capacity(v_est),
+                slots: vec![u32::MAX; cap],
+                mask: cap - 1,
+            }
+        }
+
+        fn grow_table(&mut self) {
+            let new_cap = (self.slots.len() * 2).max(64);
+            let new_mask = new_cap - 1;
+            let mut new_slots = vec![u32::MAX; new_cap];
+            for (id, key) in self.keys.iter().enumerate() {
+                let mut pos = (hash_weld_key(key) as usize) & new_mask;
+                while new_slots[pos] != u32::MAX {
+                    pos = (pos + 1) & new_mask;
+                }
+                new_slots[pos] = id as u32;
+            }
+            self.slots = new_slots;
+            self.mask = new_mask;
+        }
     }
 
     let mut groups: Vec<GroupBuilder> = (0..num_groups)
-        .map(|_| GroupBuilder {
-            positions: Vec::new(),
-            normals: Vec::new(),
-            uvs: Vec::new(),
-            colors: Vec::new(),
-            indices: Vec::new(),
-            bmin: [f32::INFINITY; 3],
-            bmax: [f32::NEG_INFINITY; 3],
-            cache: HashMap::new(),
+        .map(|gid| {
+            GroupBuilder::with_face_hint(
+                group_face_counts[gid],
+                group_has_uvs[gid],
+                group_has_colors[gid],
+            )
         })
         .collect();
 
@@ -483,7 +551,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
         let grp = &mut groups[gid];
         let has_face_uvs = f.uvs.len() == f.verts.len();
         let has_face_colors = f.colors.len() == f.verts.len();
-        let cn = &corner_normals[fi];
+        let cn = &corner_normals_flat[corner_offsets[fi]..corner_offsets[fi + 1]];
 
         for [ca, cb, cc] in mesh.triangulate_face_corners(fi) {
             let va = mesh.verts[f.verts[ca]];
@@ -531,7 +599,9 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                     } else {
                         triplanar_uv(v, proj_n)
                     };
-                    Some(uv)
+                    // glTF's V axis points down; Sculta's unwrap is V-up, so flip it here
+                    // (without this every UV triangle arrives mirrored in Blender and other glTF tools).
+                    Some([uv[0], 1.0 - uv[1]])
                 } else {
                     None
                 };
@@ -578,22 +648,35 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
                     uv_key,
                     col_key,
                 );
-                let idx = *grp.cache.entry(key).or_insert_with(|| {
-                    let id = grp.positions.len() as u32;
-                    for (k, &coord) in p.iter().enumerate() {
-                        grp.bmin[k] = grp.bmin[k].min(coord);
-                        grp.bmax[k] = grp.bmax[k].max(coord);
+                if (grp.keys.len() + 1) * 2 > grp.slots.len() {
+                    grp.grow_table();
+                }
+                let mut pos = (hash_weld_key(&key) as usize) & grp.mask;
+                let idx = loop {
+                    let entry = grp.slots[pos];
+                    if entry == u32::MAX {
+                        let id = grp.positions.len() as u32;
+                        grp.slots[pos] = id;
+                        grp.keys.push(key);
+                        for (k, &coord) in p.iter().enumerate() {
+                            grp.bmin[k] = grp.bmin[k].min(coord);
+                            grp.bmax[k] = grp.bmax[k].max(coord);
+                        }
+                        grp.positions.push(p);
+                        grp.normals.push(n);
+                        if let Some(uv) = uv_opt {
+                            grp.uvs.push(uv);
+                        }
+                        if let Some(col) = col_opt {
+                            grp.colors.push(col);
+                        }
+                        break id;
                     }
-                    grp.positions.push(p);
-                    grp.normals.push(n);
-                    if let Some(uv) = uv_opt {
-                        grp.uvs.push(uv);
+                    if grp.keys[entry as usize] == key {
+                        break entry;
                     }
-                    if let Some(col) = col_opt {
-                        grp.colors.push(col);
-                    }
-                    id
-                });
+                    pos = (pos + 1) & grp.mask;
+                };
                 tri_idx[slot] = idx;
             }
             if tri_idx[0] != tri_idx[1] && tri_idx[1] != tri_idx[2] && tri_idx[2] != tri_idx[0] {

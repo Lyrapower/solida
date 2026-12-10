@@ -51,6 +51,33 @@ section(flange, 0.0)
     const bytes = await exportMesh(flangeCode, fmt, { strict: true });
     assert.ok(bytes instanceof Uint8Array && bytes.length > 100, `export ${fmt} non-empty`);
   }
+  const weldedPlate = "p=box(2,2,0.4) | subsurf(4,crease=true) | cut(cyl(0.3,1,segs=32))";
+  const welded = await evalPipe(weldedPlate, { strict: true });
+  const weldedInv = welded.parts.p;
+  assert.equal(welded.ok, true, welded.text);
+  assert.equal(weldedInv.watertight, true);
+  assert.equal(weldedInv.non_manifold_edges, 0);
+  assert.equal(weldedInv.non_manifold_verts, 0);
+  assert.equal(weldedInv.boundary_edges, 0);
+  assert.equal(weldedInv.genus, 1);
+  assert.ok(weldedInv.volume > 0, welded.text);
+  assert.deepEqual(
+    await exportMesh(weldedPlate, "glb", { strict: true }),
+    await exportMesh(weldedPlate, "glb", { strict: true }),
+    "welded boolean exports must remain deterministic"
+  );
+  const nativeWeldCli = join(ROOT, "target", "release", process.platform === "win32" ? "sculta.exe" : "sculta");
+  if (existsSync(nativeWeldCli)) {
+    const native = JSON.parse(execFileSync(nativeWeldCli, ["eval", "--strict", "--json"], {
+      input: weldedPlate, encoding: "utf8",
+    }));
+    assert.equal(native.ok, true);
+    for (const key of ["verts", "faces", "genus", "watertight", "non_manifold_edges", "non_manifold_verts", "boundary_edges"]) {
+      assert.equal(weldedInv[key], native.parts.p[key], `native/WASM welded plate ${key}`);
+    }
+    assert.ok(Math.abs(weldedInv.volume - native.parts.p.volume) < 1e-9);
+  }
+
   const png = await renderPng(flangeCode, 256, { strict: true });
   assert.equal(png[0], 0x89);
   assert.equal(png[1], 0x50); // PNG signature
@@ -153,11 +180,13 @@ section(flange, 0.0)
   es.free();
 
   // Browser Response + WebAssembly.Instance loading paths
-  const fakeRes = new Response(wasmBytes, { headers: { "content-type": "application/wasm" } });
-  const resEngine = await loadEdgeSculta(fakeRes, { fresh: true });
-  const rs = resEngine.createSession();
-  assert.equal(rs.eval("a = box(1,1,1)", { strict: true }).ok, true);
-  rs.free();
+  for (const contentType of ["application/wasm", "application/wasm; charset=utf-8", "Application/Wasm"]) {
+    const response = new Response(wasmBytes, { headers: { "content-type": contentType } });
+    const resEngine = await loadEdgeSculta(response, { fresh: true });
+    const rs = resEngine.createSession();
+    assert.equal(rs.eval("a = box(1,1,1)", { strict: true }).ok, true, contentType);
+    rs.free();
+  }
 
   const rawInstance = new WebAssembly.Instance(wasmModule, {});
   const instEngine = await loadSculta(rawInstance, { fresh: true });

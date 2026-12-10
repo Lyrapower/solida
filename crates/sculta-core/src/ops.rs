@@ -10,7 +10,7 @@ use crate::curves::{
 };
 use crate::invariants::MeshInvariants;
 use crate::math::Vec3;
-use crate::mesh::{edge_key, Face, PolyMesh};
+use crate::mesh::{edge_key, Face, PolyMesh, Tag};
 use crate::primitives::make_extrude_2d;
 use crate::selector::{EdgeSelector, FaceSelector};
 use smallvec::{smallvec, SmallVec};
@@ -2620,10 +2620,17 @@ fn catmull_clark_step(mesh: &PolyMesh, crease_cos: Option<f64>, op_id: u32) -> P
     let mut face_pts: Vec<Vec3> = Vec::with_capacity(n_faces);
     let mut v_face_sum = vec![Vec3::ZERO; n_verts];
     let mut v_face_cnt = vec![0u32; n_verts];
-    let mut half_edges: Vec<(u64, u32)> = Vec::with_capacity(n_faces * 4);
+    let mut corner_offsets: Vec<usize> = Vec::with_capacity(n_faces + 1);
+    corner_offsets.push(0);
+    for f in &mesh.faces {
+        corner_offsets.push(corner_offsets.last().copied().unwrap_or(0) + f.verts.len());
+    }
+    let total_corners = *corner_offsets.last().unwrap_or(&0);
+    let mut half_edges: Vec<(u64, u32, u32)> = Vec::with_capacity(total_corners);
 
     for (fi, f) in mesh.faces.iter().enumerate() {
         let k = f.verts.len();
+        let base = corner_offsets[fi];
         let mut sum = Vec3::ZERO;
         for &vi in &f.verts {
             sum += mesh.verts[vi];
@@ -2637,20 +2644,24 @@ fn catmull_clark_step(mesh: &PolyMesh, crease_cos: Option<f64>, op_id: u32) -> P
             v_face_cnt[vi] += 1;
             if vi != vj {
                 let (u, v) = if vi < vj { (vi, vj) } else { (vj, vi) };
-                half_edges.push((((u as u64) << 32) | (v as u64), fi as u32));
+                half_edges.push((
+                    ((u as u64) << 32) | (v as u64),
+                    fi as u32,
+                    (base + i) as u32,
+                ));
             }
         }
     }
 
-    // 2. Sort half-edges to find unique edges, edge points, and vertex-edge averages (zero HashMaps!)
-    half_edges.sort_unstable_by_key(|&(k, _)| k);
+    // 2. Sort half-edges to find unique edges, edge points, and O(1) corner->edge table (zero HashMaps/binary searches!)
+    half_edges.sort_unstable_by_key(|&(k, _, _)| k);
 
     let mut v_edge_sum = vec![Vec3::ZERO; n_verts];
     let mut v_edge_cnt = vec![0u32; n_verts];
     let mut v_bnd_sum = vec![Vec3::ZERO; n_verts];
     let mut v_bnd_cnt = vec![0u32; n_verts];
 
-    let mut edge_keys: Vec<u64> = Vec::with_capacity(half_edges.len() / 2 + 1);
+    let mut corner_edge: Vec<u32> = vec![u32::MAX; total_corners];
     let mut edge_pts: Vec<Vec3> = Vec::with_capacity(half_edges.len() / 2 + 1);
 
     let mut i = 0;
@@ -2685,8 +2696,11 @@ fn catmull_clark_step(mesh: &PolyMesh, crease_cos: Option<f64>, op_id: u32) -> P
         } else {
             mid
         };
-        edge_keys.push(key);
+        let edge_id = edge_pts.len() as u32;
         edge_pts.push(ep);
+        for item in &half_edges[i..j] {
+            corner_edge[item.2 as usize] = edge_id;
+        }
 
         v_edge_sum[u] += mid;
         v_edge_cnt[u] += 1;
@@ -2701,7 +2715,7 @@ fn catmull_clark_step(mesh: &PolyMesh, crease_cos: Option<f64>, op_id: u32) -> P
         i = j;
     }
 
-    let n_edges = edge_keys.len();
+    let n_edges = edge_pts.len();
     let mut out = PolyMesh::new();
     out.materials = mesh.materials.clone();
     out.surfaces = mesh.surfaces.clone();
@@ -2742,35 +2756,20 @@ fn catmull_clark_step(mesh: &PolyMesh, crease_cos: Option<f64>, op_id: u32) -> P
     let edge_pt_base = out.verts.len();
     out.verts.extend_from_slice(&edge_pts);
 
-    // 6. Emit one quad per face corner using O(log E) binary search in sorted `edge_keys`
+    // 6. Emit one quad per face corner via O(1) direct `corner_edge` table lookup
     for (fi, f) in mesh.faces.iter().enumerate() {
         let fp_idx = face_pt_base + fi;
+        let base = corner_offsets[fi];
         let k = f.verts.len();
         for ci in 0..k {
             let v_curr = f.verts[ci];
-            let v_next = f.verts[(ci + 1) % k];
-            let v_prev = f.verts[(ci + k - 1) % k];
-            let k_next = if v_curr < v_next {
-                ((v_curr as u64) << 32) | (v_next as u64)
-            } else {
-                ((v_next as u64) << 32) | (v_curr as u64)
-            };
-            let k_prev = if v_prev < v_curr {
-                ((v_prev as u64) << 32) | (v_curr as u64)
-            } else {
-                ((v_curr as u64) << 32) | (v_prev as u64)
-            };
-            if v_curr == v_next || v_prev == v_curr {
+            let idx_next = corner_edge[base + ci];
+            let idx_prev = corner_edge[base + (ci + k - 1) % k];
+            if idx_next == u32::MAX || idx_prev == u32::MAX {
                 continue;
             }
-            let Ok(idx_next) = edge_keys.binary_search(&k_next) else {
-                continue;
-            };
-            let Ok(idx_prev) = edge_keys.binary_search(&k_prev) else {
-                continue;
-            };
-            let e_next = edge_pt_base + idx_next;
-            let e_prev = edge_pt_base + idx_prev;
+            let e_next = edge_pt_base + idx_next as usize;
+            let e_prev = edge_pt_base + idx_prev as usize;
             let mut nf = Face::new(smallvec![v_curr, e_next, fp_idx, e_prev], f.lineage, op_id);
             nf.tags = f.tags.clone();
             nf.mat_id = f.mat_id;
@@ -3167,7 +3166,7 @@ pub fn decimate_mesh(
     let ratio = target_ratio.clamp(0.05, 1.0);
     // Triangulate into working mesh
     let mut verts: Vec<Vec3> = mesh.verts.clone();
-    let mut tris: Vec<([usize; 3], u16, SmallVec<[String; 2]>)> = Vec::new();
+    let mut tris: Vec<([usize; 3], u16, SmallVec<[Tag; 2]>)> = Vec::new();
     for (fi, f) in mesh.faces.iter().enumerate() {
         for tri in mesh.triangulate_face(fi) {
             if tri[0] != tri[1] && tri[1] != tri[2] && tri[2] != tri[0] {
@@ -3699,7 +3698,7 @@ pub fn op_vcolor(mesh: &PolyMesh, params: &VColorParams) -> Result<PolyMesh, Str
     };
 
     let corner_normals = if out.smooth_angle_deg.is_some() {
-        Some(out.compute_corner_normals())
+        Some(out.compute_corner_normals_flat())
     } else {
         None
     };
@@ -3722,8 +3721,7 @@ pub fn op_vcolor(mesh: &PolyMesh, params: &VColorParams) -> Result<PolyMesh, Str
             let p = out.verts[vi];
             let n = corner_normals
                 .as_ref()
-                .and_then(|cn| cn.get(fi))
-                .and_then(|fnv| fnv.get(ci))
+                .and_then(|(flat, offs)| flat.get(offs[fi] + ci))
                 .copied()
                 .unwrap_or(face_n);
 
