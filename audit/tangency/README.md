@@ -26,7 +26,7 @@ every case of kind `exact`.
 | case | exact kernel | legacy kernel (forma 0.4.5) |
 | --- | --- | --- |
 | core added into the exact bore of a tube | PASS | PASS |
-| 48-segment core into a 64-segment bore | PASS (to 1e-15) | **SILENT_WRONG**: reported valid, volume off by 1.6e-5 |
+| 48-segment core into a 64-segment bore | PASS (relative volume error 3.8e-15) | **SILENT_WRONG**: reported valid with no warning, volume off by 1.6e-5 (relative) |
 | tube with bore = core radius, added onto the core | PASS | PASS |
 | two coaxial cylinders sharing a side wall | PASS | PASS |
 | box face exactly on a cylinder end | PASS | PASS |
