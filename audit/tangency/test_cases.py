@@ -39,6 +39,25 @@ class Expected(unittest.TestCase):
         # Healing mutation: a solver that closes the four holes reports 16, which must not pass.
         self.assertGreater(abs(16 - cases.diamond_plug(1.5)), 1e-9 * 16)
 
+    def test_hair_cases_are_exact_in_binary(self):
+        # 2^-30 and the shifted positions are exact doubles, so the expected values are exact too.
+        from fractions import Fraction as F
+        h = F(1, 2 ** 30)
+        self.assertEqual(F(cases.HAIR), h)
+        self.assertEqual(F(2 - cases.HAIR), 2 - h)
+        self.assertEqual(F(2 + cases.HAIR), 2 + h)
+        by_id = {c[0]: c for c in cases.CASES}
+        self.assertEqual(F(by_id["sliver_cut_2e-30"][3]), 8 - 4 * h)
+        # Merging the near-coincident faces would give 8 (cut lost) or one shell (gap bridged): both must fail.
+        self.assertGreater(abs(8 - by_id["sliver_cut_2e-30"][3]), cases.tol("sliver_cut_2e-30") * 8)
+        # ... which the default tolerance would not catch: that is why the case carries its own.
+        self.assertLess(abs(8 - by_id["sliver_cut_2e-30"][3]), 1e-9 * 8)
+        self.assertEqual(by_id["gap_union_2e-30"][4], 2)
+
+    def test_rust_table_matches_cases_py(self):
+        here = Path(__file__).resolve().parent
+        self.assertEqual((here.parent.parent / "crates/forma-lang/tests/cases/tangency.tsv").read_text(), cases.table())
+
     def test_case_files_match_cases_py(self):
         here = Path(__file__).resolve().parent
         for cid, title, script, *_ in cases.CASES:

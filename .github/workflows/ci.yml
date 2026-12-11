@@ -91,6 +91,7 @@ jobs:
       - name: Tangency cases (exact kernel must pass; legacy shown for comparison)
         run: |
           cd audit/tangency
+          python3 -B cases.py --check ../../crates/forma-lang/tests/cases/tangency.tsv
           python3 -B -m unittest -v
           python3 -B run_cases.py ../../target/release/forma --json tangency-results.json
       - name: Export the 63-case matrix (kernel level) and enforce the gate

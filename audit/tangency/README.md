@@ -16,6 +16,7 @@ so every volume follows from polygon areas and convex clipping in about 40 lines
 python3 -B run_cases.py /path/to/forma            # solida build: exact and legacy kernels
 python3 -B run_cases.py /path/to/forma --kernels exact --json results.json
 python3 -B -m unittest -v                         # checks of the expected values and the judge
+cargo test -p forma-lang --test edge_cases        # the same cases inside the Rust test suite
 ```
 
 The scripts need only the Python standard library. Exit code 0 means the exact kernel passed
@@ -37,6 +38,8 @@ every case of kind `exact`.
 | diamond tips touching the bore walls | PASS, 2 shells | **REFUSED_VALID**: not watertight |
 | diamond tips 1/1024 into the stock | PASS, genus 4 | PASS, genus 4 |
 | diamond edges through the bore corners | PASS, genus 0 | PASS, genus 0 |
+| cut leaving a 2^-30-thick slice removed (added 2026-12-10) | PASS, volume exact | **SILENT_WRONG**: volume 8, the cut was skipped |
+| two cubes 2^-30 apart (added 2026-12-10) | PASS, 2 shells | **SILENT_WRONG**: 1 shell, the gap bridged (volume 16.0000000037) |
 
 How to read the verdicts:
 
@@ -105,8 +108,26 @@ whose message says pinched vertices now trigger the perturbation retries; its pa
 still refuses all three. Full output:
 [`results/sculta-0.4.6-739a894.json`](results/sculta-0.4.6-739a894.json).
 
+## Upstream check: the two 2^-30 cases on Sculta main `739a894` (2026-12-10)
+
+Both are wrong there too, reported as valid with no warning: the 2^-30 cut is skipped (volume
+exactly 8, expected 8 - 2^-28) and the two cubes 2^-30 apart come back as one shell (volume
+16.0000000037). Full output: [`results/sculta-0.4.6-739a894-hair.json`](results/sculta-0.4.6-739a894-hair.json).
+Not yet reported upstream.
+
 ## Bring a case
 
 Add a `(id, title, script, volume, shells, genus, kind)` row to `CASES` in `cases.py`. Compute
-its expected values without the engine, as the existing rows do, and run `run_cases.py`. The
-cases that break something are the most useful ones.
+its expected values without the engine, as the existing rows do. If the default relative volume
+tolerance (1e-9) is coarser than what the case tests, set a tighter one in `TOLERANCE` (the 2^-30
+slice is 3.7e-9 of the volume, so a kernel that skips it would pass at 1e-9). Then:
+
+```
+python3 -B cases.py --write ../../crates/forma-lang/tests/cases/tangency.tsv
+python3 -B run_cases.py /path/to/forma
+cargo test -p forma-lang --test edge_cases
+```
+
+The Rust harness (`crates/forma-lang/tests/edge_cases.rs`) reads every `tests/cases/*.tsv`, runs
+each case at kernel level and reports all failures together; CI fails if the table and
+`cases.py` disagree. The cases that break something are the most useful ones.

@@ -5,7 +5,8 @@ against the expected values in cases.py (computed without the engine).
 usage: python3 -B run_cases.py <forma-binary> [--json out.json] [--kernels exact,legacy]
 
 Verdicts per case and kernel:
-  PASS            valid solid, volume within 1e-9 (relative), expected shell count (and genus
+  PASS            valid solid, volume within the case's relative tolerance (1e-9 unless cases.py
+                  sets a tighter one), expected shell count (and genus
                   where the case pins it)
   SILENT_WRONG    reported as a valid solid, but volume, shells or genus are wrong
   REFUSED_VALID   the input is valid, the engine refused it
@@ -20,7 +21,7 @@ import argparse, json, math, os, signal, subprocess, sys, time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from cases import CASES  # noqa: E402
+from cases import CASES, tol  # noqa: E402
 
 TIMEOUT, MAX_OUT = 120, 2_000_000
 
@@ -48,7 +49,7 @@ def run(binary, kernel, script):
         return None, f"malformed output ({e})"
 
 
-def judge(j, err, exp_vol, exp_shells, exp_genus):
+def judge(j, err, exp_vol, exp_shells, exp_genus, rel_tol=1e-9):
     if j is None:
         return "ENGINE_ERROR", {"error": err}
     part = (j.get("parts") or {}).get("p") if isinstance(j, dict) else None
@@ -59,7 +60,7 @@ def judge(j, err, exp_vol, exp_shells, exp_genus):
     except (KeyError, TypeError, ValueError):
         return "ENGINE_ERROR", {"error": "missing part fields"}
     got = {"volume": vol, "shells": shells, "genus": genus, "watertight": wt}
-    ok = (wt and math.isfinite(vol) and abs(vol - exp_vol) <= 1e-9 * exp_vol and shells == exp_shells
+    ok = (wt and math.isfinite(vol) and abs(vol - exp_vol) <= rel_tol * exp_vol and shells == exp_shells
           and (exp_genus is None or genus == exp_genus))
     return ("PASS" if ok else "SILENT_WRONG"), dict(got, rel_volume_error=abs(vol - exp_vol) / exp_vol)
 
@@ -81,10 +82,10 @@ def main(argv=None):
     t0 = time.time()
     for cid, title, script, vol, shells, genus, kind in CASES:
         row = {"id": cid, "title": title, "kind": kind, "script": script,
-               "expected": {"volume": vol, "shells": shells, "genus": genus}}
+               "expected": {"volume": vol, "shells": shells, "genus": genus, "rel_tol": tol(cid)}}
         for k in kernels:
             j, err = run(a.binary, k, script)
-            verdict, detail = judge(j, err, vol, shells, genus)
+            verdict, detail = judge(j, err, vol, shells, genus, tol(cid))
             if kind == "intent" and verdict in ("PASS", "SILENT_WRONG"):
                 # No right answer to score: report what the engine made.
                 verdict = f"g={detail['genus']}, {detail['shells']} shell" + ("s" if detail["shells"] != 1 else "")
