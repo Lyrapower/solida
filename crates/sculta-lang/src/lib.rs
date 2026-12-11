@@ -124,9 +124,9 @@ pub fn eval_script_with_unit_typed(
         }
         sc.take_notes();
         sc.take_warnings();
-        match dialect {
-            Dialect::Pipe => pipeline::eval_pipe_typed(sc, src),
-            Dialect::Compact => compact::eval_compact(sc, src).map_err(|e| {
+        let (_, events) = sculta_core::boolean::with_tool_nudge_report(|| match dialect {
+            Dialect::Pipe => pipeline::eval_pipe_inner(sc, src),
+            Dialect::Compact => compact::eval_compact_inner(sc, src).map_err(|e| {
                 if is_invariant_violation_err(&e) {
                     LangError::InvariantViolation {
                         context: String::new(),
@@ -137,7 +137,9 @@ pub fn eval_script_with_unit_typed(
                     LangError::Message(e)
                 }
             }),
-        }
+        })?;
+        sc.accept_boolean_nudges("eval: nested Boolean", &events);
+        Ok::<(), LangError>(())
     })?;
     #[cfg(not(target_arch = "wasm32"))]
     let ms = t0.elapsed().as_secs_f64() * 1000.0;

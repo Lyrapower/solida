@@ -130,6 +130,8 @@ export interface ScultaFeaturesResult {
 
 export interface ScultaObservation {
   ok: boolean;
+  /** Known accepted Boolean perturbation in this session; false is not proof of exactness. */
+  boolean_approximate: boolean;
   elapsed_ms: number;
   parts: Record<string, ScultaInvariants>;
   diff: string;

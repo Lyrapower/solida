@@ -3037,14 +3037,19 @@ impl<'a> Parser<'a> {
         kw: HashMap<String, Val>,
         line: usize,
     ) -> Result<(PolyMesh, Option<(bool, bool)>), String> {
-        let res = if is_boolean_op(op_name) {
-            self.apply_boolean_op_certified(mesh, known_certs, op_name, pos, kw, line)
-                .map(|(m, certs)| (m, Some(certs)))
-        } else {
-            self.apply_pipe_op_inner(Arc::unwrap_or_clone(mesh), op_name, pos, kw, line)
-                .map(|m| (m, None))
-        };
-        res.map_err(|err| attach_topic_usage_hint(op_name, err))
+        let (res, events) = sculta_core::boolean::with_tool_nudge_report(|| {
+            if is_boolean_op(op_name) {
+                self.apply_boolean_op_certified(mesh, known_certs, op_name, pos, kw, line)
+                    .map(|(m, certs)| (m, Some(certs)))
+            } else {
+                self.apply_pipe_op_inner(Arc::unwrap_or_clone(mesh), op_name, pos, kw, line)
+                    .map(|m| (m, None))
+            }
+        }).map_err(|err| attach_topic_usage_hint(op_name, err))?;
+        if !events.is_empty() {
+            self.scene.accept_boolean_nudges(&format!("line {line}: | {op_name}()"), &events);
+        }
+        Ok(res)
     }
 
     fn apply_boolean_op_certified(
@@ -4101,6 +4106,10 @@ fn parse_decal_anchor_val(
 }
 
 pub fn eval_pipe_typed(scene: &mut Scene, src: &str) -> Result<(), crate::LangError> {
+    crate::eval_script_typed(scene, crate::Dialect::Pipe, src).map(|_| ())
+}
+
+pub(crate) fn eval_pipe_inner(scene: &mut Scene, src: &str) -> Result<(), crate::LangError> {
     let toks = tokenize(src).map_err(crate::LangError::Message)?;
     let mut vars = HashMap::new();
     for (k, &v) in scene.scalars() {

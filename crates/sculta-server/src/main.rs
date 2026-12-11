@@ -286,6 +286,7 @@ fn handle_eval(body: &[u8]) -> HttpResponse {
     if format == "json" {
         let mut resp = HttpResponse::json(200, "OK", json!({
             "ok": obs.ok,
+            "boolean_approximate": obs.boolean_approximate,
             "elapsed_ms": (ms * 100.0).round() / 100.0,
             "text": obs.text,
             "parts": obs.parts,
@@ -688,6 +689,23 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn issue_490_http_reports_perturbed_boolean() {
+        let code = "p=box(2,2,2)|add(box(1,1,1),at=(1.5,1.5,1.5))";
+        for strict in [true, false] {
+            let request = json!({"code":code,"strict":strict,"format":"json"});
+            let response = handle_eval(request.to_string().as_bytes());
+            assert_eq!(response.status, 200);
+            let payload: Value = serde_json::from_slice(&response.body).expect("JSON");
+            assert_eq!(payload["boolean_approximate"], json!(true));
+            assert!(payload["warnings"].to_string().contains("SCULTA_BOOLEAN_APPROXIMATE"), "{payload}");
+        }
+        let exact = json!({"code":"p=box(2,2,2)|add(box(2,2,2),at=(1,0,0))","strict":true,"format":"json"});
+        let payload: Value = serde_json::from_slice(&handle_eval(exact.to_string().as_bytes()).body).expect("JSON");
+        assert_eq!(payload["boolean_approximate"], json!(false));
+    }
+
     use std::io::Cursor;
 
     #[test]

@@ -595,12 +595,15 @@ fn main() {
             if is_lint_cmd {
                 let rep = lint_report.expect("is_lint_cmd forces critique = true");
                 if as_json {
-                    write_stdout_line(
-                        &serde_json::to_string(&rep)
-                            .expect("LintReport serialization is infallible"),
-                    );
+                    let mut value = serde_json::to_value(&rep).expect("LintReport serialization is infallible");
+                    if let Some(obj) = value.as_object_mut() {
+                        obj.insert("warnings".into(), serde_json::json!(obs.warnings));
+                        obj.insert("boolean_approximate".into(), serde_json::json!(obs.boolean_approximate));
+                    }
+                    write_stdout_line(&value.to_string());
                 } else {
                     write_stdout_line(&rep.full_text());
+                    for warning in &obs.warnings { eprintln!("WARN: {warning}"); }
                 }
             } else if as_json {
                 if let Some(rep) = lint_report {

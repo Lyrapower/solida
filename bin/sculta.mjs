@@ -272,9 +272,10 @@ async function main() {
     const lintRep = critique ? session.lint({ includeRawBox }) : null;
     if (isLintCmd) {
       if (asJson) {
-        process.stdout.write(JSON.stringify(lintRep) + "\n");
+        process.stdout.write(JSON.stringify({ ...lintRep, warnings: obs.warnings, boolean_approximate: obs.boolean_approximate }) + "\n");
       } else {
         process.stdout.write((lintRep.text ?? "") + "\n");
+        for (const warning of obs.warnings ?? []) process.stderr.write(`WARN: ${warning}\n`);
       }
     } else if (asJson) {
       const payload = lintRep ? { ...obs, lint: lintRep } : obs;

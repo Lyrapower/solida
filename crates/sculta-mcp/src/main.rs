@@ -836,6 +836,23 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn issue_490_mcp_reports_perturbed_boolean() {
+        let code = "p=box(2,2,2)|add(box(1,1,1),at=(1.5,1.5,1.5))";
+        for strict in [true, false] {
+            let mut scene = Scene::new();
+            let r = handle_tool_call(&mut scene,"eval",&json!({"code":code,"strict":strict}));
+            assert!(!r.is_error && r.text.contains("SCULTA_BOOLEAN_APPROXIMATE"), "{}", r.text);
+            // The session keeps saying so on later evaluations.
+            let next = handle_tool_call(&mut scene,"eval",&json!({"code":"q=box(1,1,1,at=(10,0,0))","strict":strict}));
+            assert!(!next.is_error && next.text.contains("SCULTA_BOOLEAN_APPROXIMATE"), "{}", next.text);
+        }
+        let mut scene = Scene::new();
+        let exact = handle_tool_call(&mut scene,"eval",&json!({"code":"p=box(2,2,2)|add(box(2,2,2),at=(1,0,0))","strict":true}));
+        assert!(!exact.is_error && !exact.text.contains("SCULTA_BOOLEAN_APPROXIMATE"), "{}", exact.text);
+    }
+
     use std::io::{BufReader, Cursor};
 
     #[test]
