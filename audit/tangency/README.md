@@ -85,6 +85,26 @@ Same verdicts as forma 0.4.5 on every case. The full per-case output is in
 [`results/sculta-0.4.6-ef4024e.json`](results/sculta-0.4.6-ef4024e.json). Only the binary was run;
 no Sculta code is copied here.
 
+## Upstream check: Sculta main at `739a894` (2026-12-10)
+
+Same cases, same command, on Sculta main at `739a894` (version still 0.4.6). The three contact
+cases that `ef4024e` refused are now **accepted with a wrong answer**:
+
+| case | `ef4024e` | `739a894` |
+| --- | --- | --- |
+| 48-segment core into a 64-segment bore | SILENT_WRONG (genus 36) | SILENT_WRONG (genus 36, volume off by 1.61e-5) |
+| box side touching a cylinder along one edge | REFUSED_VALID | **SILENT_WRONG**: watertight, 1 shell (expected 2), the box's far face at x = 2.9999479 instead of 3 |
+| two cubes touching at one corner | REFUSED_VALID | **SILENT_WRONG**: watertight, volume 9.000057 (expected 9), the small cube's corner at (2.0000232, 1.9999884, 2.0000268) instead of (2, 2, 2) |
+| diamond tips touching the bore walls | REFUSED_VALID | **SILENT_WRONG**: watertight, 1 shell and genus 3 (expected 2 shells, genus 1), top at z = 0.5000268 |
+
+The other eight cases are unchanged. In each new failure the second operand comes back moved by
+about 2–5e-5, so the two solids no longer touch, and `eval --json` reports `ok: true` with no
+warning, with or without `--strict`. Building each commit between the two, the change comes
+from `9c9b985` (PR #385, "localized booleans and incremental self-intersection certificate"),
+whose message says pinched vertices now trigger the perturbation retries; its parent `ef4024e`
+still refuses all three. Full output:
+[`results/sculta-0.4.6-739a894.json`](results/sculta-0.4.6-739a894.json).
+
 ## Bring a case
 
 Add a `(id, title, script, volume, shells, genus, kind)` row to `CASES` in `cases.py`. Compute
