@@ -535,11 +535,10 @@ fn render_views_to_png(
     let half = size / 2;
 
     // Pre-extract indexed triangles with face + corner normals & base colors (avoids re-projecting shared verts per face)
-    struct RenderTri {
+    struct RenderTri<'a> {
         verts: [usize; 3],
         face_n: Vec3,
-        corner_n: [Vec3; 3],
-        is_smooth: bool,
+        smooth_corners: Option<[&'a Vec3; 3]>,
         base: [f32; 3],
         emissive: [f32; 3],
         alpha: f32,
@@ -552,9 +551,12 @@ fn render_views_to_png(
         None
     };
 
-    let mut tris: Vec<RenderTri> = Vec::with_capacity(mesh.faces.len() * 2);
+    // Flat triangles only need the face normal. Keep the three additional
+    // normals out of the hot triangle array, including for flat regions of
+    // a partially smoothed mesh.
+    let capacity = mesh.faces.iter().map(|f| f.verts.len().saturating_sub(2)).sum();
+    let mut tris: Vec<RenderTri<'_>> = Vec::with_capacity(capacity);
     let mut face_normals: Vec<Vec3> = Vec::with_capacity(mesh.faces.len());
-    let mut face_translucent: Vec<bool> = Vec::with_capacity(mesh.faces.len());
     let mut edge_runs: Vec<(u64, u32)> = Vec::with_capacity(mesh.faces.len() * 4);
     for (fi, f) in mesh.faces.iter().enumerate() {
         let n = mesh.face_normal(fi);
@@ -580,7 +582,6 @@ fn render_views_to_png(
                 ([0.66, 0.75, 0.86], [0.0, 0.0, 0.0], 1.0, false)
             };
         let is_trans = alpha < 0.995;
-        face_translucent.push(is_trans);
         let nv_f = f.verts.len();
         if !is_trans {
             for i in 0..nv_f {
@@ -607,8 +608,7 @@ fn render_views_to_png(
                 tris.push(RenderTri {
                     verts: [f.verts[ca], f.verts[cb], f.verts[cc]],
                     face_n: n,
-                    corner_n: [n0, n1, n2],
-                    is_smooth,
+                    smooth_corners: is_smooth.then_some([&cn[ca], &cn[cb], &cn[cc]]),
                     base: base_rgb,
                     emissive: emissive_rgb,
                     alpha,
@@ -620,8 +620,7 @@ fn render_views_to_png(
                 tris.push(RenderTri {
                     verts: tri,
                     face_n: n,
-                    corner_n: [n, n, n],
-                    is_smooth: false,
+                    smooth_corners: None,
                     base: base_rgb,
                     emissive: emissive_rgb,
                     alpha,
@@ -630,7 +629,6 @@ fn render_views_to_png(
             }
         }
     }
-    let _ = &face_translucent;
 
     // Collect crisp feature edges (respecting smooth_angle_deg so smooth curved surfaces stay clean)
     edge_runs.sort_unstable_by_key(|&(k, _)| k);
@@ -657,6 +655,9 @@ fn render_views_to_png(
         ei = ej;
     }
 
+    drop(edge_runs);
+    drop(face_normals);
+
     // Reusable per-view projected vertex buffer (each vertex projected ONCE per view)
     let mut proj_verts: Vec<[f32; 3]> = vec![[0.0; 3]; mesh.verts.len()];
 
@@ -664,6 +665,7 @@ fn render_views_to_png(
         let mut fb = pool.borrow_mut();
         fb.reset(size, size);
 
+        let mut translucent_indices: Vec<(f32, usize)> = Vec::new();
         for (label, cam, vp) in views {
             let vpw = (vp.2 - vp.0) as f64;
             let vph = (vp.3 - vp.1) as f64;
@@ -700,7 +702,7 @@ fn render_views_to_png(
                 ((cy + half_v).ceil() as i32 + 2).min(vp.3),
             );
 
-            let mut translucent_indices: Vec<(f32, usize)> = Vec::new();
+            translucent_indices.clear();
             for (ti, t) in tris.iter().enumerate() {
                 // Backface cull on outward-wound solids unless double_sided (cam.fwd points into scene)
                 let back_facing = t.face_n.dot(cam.fwd) > 0.05;
@@ -716,7 +718,7 @@ fn render_views_to_png(
                     continue;
                 }
                 let flip = if back_facing { -1.0 } else { 1.0 };
-                if t.is_smooth {
+                if let Some(corner_n) = t.smooth_corners {
                     let shade = |nv: Vec3| -> [f32; 3] {
                         let nv = nv * flip;
                         let ndotk = nv.dot(key_dir).max(0.0);
@@ -733,9 +735,9 @@ fn render_views_to_png(
                         p0,
                         p1,
                         p2,
-                        shade(t.corner_n[0]),
-                        shade(t.corner_n[1]),
-                        shade(t.corner_n[2]),
+                        shade(*corner_n[0]),
+                        shade(*corner_n[1]),
+                        shade(*corner_n[2]),
                         *vp,
                     );
                 } else {
@@ -785,8 +787,8 @@ fn render_views_to_png(
                             ((t.base[2] * lum + t.emissive[2]) * 255.0).clamp(0.0, 255.0),
                         ]
                     };
-                    let (c0, c1, c2) = if t.is_smooth {
-                        (shade(t.corner_n[0]), shade(t.corner_n[1]), shade(t.corner_n[2]))
+                    let (c0, c1, c2) = if let Some(corner_n) = t.smooth_corners {
+                        (shade(*corner_n[0]), shade(*corner_n[1]), shade(*corner_n[2]))
                     } else {
                         let c = shade(t.face_n);
                         (c, c, c)
