@@ -122,6 +122,7 @@ pub fn eval_script_with_unit_typed(
         if let Some(unit) = unit {
             sc.unit = unit;
         }
+        sc.require_unperturbed_session().map_err(|e| LangError::from_scene("eval", e))?;
         sc.take_notes();
         sc.take_warnings();
         let (_, events) = sculta_core::boolean::with_tool_nudge_report(|| match dialect {
@@ -138,7 +139,7 @@ pub fn eval_script_with_unit_typed(
                 }
             }),
         })?;
-        sc.accept_boolean_nudges("eval: nested Boolean", &events);
+        sc.accept_boolean_nudges("eval: nested Boolean", &events).map_err(|e| LangError::from_scene("eval", e))?;
         Ok::<(), LangError>(())
     })?;
     #[cfg(not(target_arch = "wasm32"))]

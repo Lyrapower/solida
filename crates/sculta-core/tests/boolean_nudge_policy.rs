@@ -51,24 +51,34 @@ fn raw_owned_borrowed_batch_report_in_scope_and_keep_behaviour_outside() {
 }
 
 #[test]
-fn scene_direct_boolean_reports_in_both_modes() {
+fn scene_direct_strict_does_not_replace_or_consume_operands() {
     let (a, b) = fixtures();
     for strict in [true, false] {
         let mut s = Scene::new();
         s.strict_manifold = strict;
         s.set_part("a", a.clone()).expect("a");
         s.set_part("b", b.clone()).expect("b");
-        s.boolean_parts("a", "b", BoolOp::Union, false)
-            .expect("same result as before");
-        assert!(s.get_part("b").is_err());
-        let o = s.observe(0.0, None);
-        assert!(o.boolean_approximate);
-        assert!(
-            o.warnings
-                .iter()
-                .any(|w| w.starts_with("a: ") && w.contains(BOOLEAN_APPROXIMATE_CODE)),
-            "{:?}",
-            o.warnings
-        );
+        let rev = s.revision();
+        let result = s.boolean_parts("a", "b", BoolOp::Union, false);
+        if strict {
+            assert!(result
+                .expect_err("strict")
+                .to_string()
+                .contains(BOOLEAN_APPROXIMATE_CODE));
+            assert_eq!(s.revision(), rev);
+            assert_eq!(
+                s.get_part("a").expect("a").geometry_fingerprint(),
+                a.geometry_fingerprint()
+            );
+            assert_eq!(
+                s.get_part("b").expect("b").geometry_fingerprint(),
+                b.geometry_fingerprint()
+            );
+            assert!(!s.observe(0.0, None).boolean_approximate);
+        } else {
+            result.expect("permissive");
+            assert!(s.get_part("b").is_err());
+            assert!(s.observe(0.0, None).boolean_approximate);
+        }
     }
 }

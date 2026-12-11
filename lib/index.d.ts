@@ -147,7 +147,7 @@ export interface LoadScultaOptions {
 export interface SessionEvalOptions {
   /** Modeling notation: `"pipe"` (default) or `"compact"`. */
   dialect?: ScultaDialect;
-  /** Roll back automatically if strict manifold/invariant checks fail (default `true`). */
+  /** Roll back on strict manifold/invariant checks or known Boolean perturbation (default `true`). */
   strict?: boolean;
   /** Model unit (`m|cm|mm|um|in|ft`; defaults to current scene unit / `"m"`). */
   unit?: ScultaUnit | string;

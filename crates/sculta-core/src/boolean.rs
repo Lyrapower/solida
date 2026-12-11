@@ -5505,7 +5505,7 @@ pub fn with_tool_nudge_report<T, E>(f: impl FnOnce() -> Result<T, E>) -> Result<
 /// scope, and a failed call leaves none behind. Outside any scope the call behaves exactly as before
 /// this report existed: the result is returned and nothing is recorded. Library callers keep their
 /// behaviour; every user-facing path (`Scene`, the pipe and compact languages, and through them the
-/// CLI, MCP, HTTP and WASM entry points) runs inside a scope and reports.
+/// CLI, MCP, HTTP and WASM entry points) runs inside a scope and reports or, under strict, rejects.
 fn report_nudges_in_scope<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
     if TOOL_NUDGES.with(|n| n.borrow().is_some()) {
         let mark = nudge_mark();

@@ -1,5 +1,5 @@
-//! #490 through the real CLI binary: a perturbed Boolean is reported in eval and lint, in both
-//! modes, and an exact Boolean is untouched.
+//! #490 through the real CLI binary: strict refuses a perturbed Boolean (exit 3, nothing written),
+//! permissive keeps it and says so, lint reports it, and an exact Boolean is untouched.
 use std::io::Write;
 use std::process::{Command, Stdio};
 
@@ -33,10 +33,10 @@ fn run(args: &[&str], src: &str) -> (i32, serde_json::Value, String) {
 }
 
 #[test]
-fn strict_reports_and_still_writes() {
+fn strict_refuses_and_writes_nothing() {
     let dir = std::env::temp_dir().join(format!("sculta490-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("tmp dir");
-    let out = dir.join("corner.stl");
+    let out = dir.join("must-not-exist.stl");
     let (code, r, err) = run(
         &[
             "eval",
@@ -47,20 +47,18 @@ fn strict_reports_and_still_writes() {
         ],
         CORNER,
     );
-    assert_eq!(code, 0, "{r} {err}");
-    assert_eq!(r["ok"], true);
-    assert_eq!(r["boolean_approximate"], true);
-    assert!(r["warnings"].to_string().contains(CODE), "{r}");
-    assert!(out.exists());
+    assert_eq!(code, 3, "{r} {err}");
+    assert_eq!(r["ok"], false);
+    assert!(r["error"].as_str().is_some_and(|e| e.contains(CODE)), "{r}");
+    assert!(!out.exists());
     let _ = std::fs::remove_dir_all(&dir);
 
     let (code, r, _) = run(
         &["eval", "--dialect", "compact", "--strict", "--json"],
         "new a box 2 2 2\nadd a box 1 1 1 @ 1.5 1.5 1.5",
     );
-    assert_eq!(code, 0, "{r}");
-    assert_eq!(r["boolean_approximate"], true);
-    assert!(r["warnings"].to_string().contains(CODE), "{r}");
+    assert_eq!(code, 3, "{r}");
+    assert!(r["error"].as_str().is_some_and(|e| e.contains(CODE)), "{r}");
 }
 
 #[test]

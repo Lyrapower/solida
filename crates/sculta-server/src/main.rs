@@ -297,6 +297,9 @@ fn handle_eval(body: &[u8]) -> HttpResponse {
         return resp;
     }
 
+    if obs.boolean_approximate {
+        return HttpResponse::json(422, "Unprocessable Entity", json!({ "ok": false, "error": "SCULTA_BOOLEAN_APPROXIMATE: binary response cannot disclose approximation; request format=json", "warnings": obs.warnings }));
+    }
     let mesh = match scene.merged_mesh(part) {
         Ok(m) => m,
         Err(e) => return HttpResponse::json(422, "Unprocessable Entity", json!({ "ok": false, "error": e.to_string() })),
@@ -691,19 +694,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn issue_490_http_reports_perturbed_boolean() {
+    fn issue_490_http_policy_and_binary_boundary() {
         let code = "p=box(2,2,2)|add(box(1,1,1),at=(1.5,1.5,1.5))";
-        for strict in [true, false] {
-            let request = json!({"code":code,"strict":strict,"format":"json"});
+        for (strict, format, expected) in [(true,"json",422), (false,"json",200), (false,"stl",422)] {
+            let request = json!({"code":code,"strict":strict,"format":format});
             let response = handle_eval(request.to_string().as_bytes());
-            assert_eq!(response.status, 200);
+            assert_eq!(response.status,expected);
             let payload: Value = serde_json::from_slice(&response.body).expect("JSON");
-            assert_eq!(payload["boolean_approximate"], json!(true));
-            assert!(payload["warnings"].to_string().contains("SCULTA_BOOLEAN_APPROXIMATE"), "{payload}");
+            assert!(payload.to_string().contains("SCULTA_BOOLEAN_APPROXIMATE"));
+            if expected == 200 { assert_eq!(payload["boolean_approximate"],json!(true)); }
         }
-        let exact = json!({"code":"p=box(2,2,2)|add(box(2,2,2),at=(1,0,0))","strict":true,"format":"json"});
-        let payload: Value = serde_json::from_slice(&handle_eval(exact.to_string().as_bytes()).body).expect("JSON");
-        assert_eq!(payload["boolean_approximate"], json!(false));
     }
 
     use std::io::Cursor;

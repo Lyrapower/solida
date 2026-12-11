@@ -3047,7 +3047,10 @@ impl<'a> Parser<'a> {
             }
         }).map_err(|err| attach_topic_usage_hint(op_name, err))?;
         if !events.is_empty() {
-            self.scene.accept_boolean_nudges(&format!("line {line}: | {op_name}()"), &events);
+            let context = format!("line {line}: | {op_name}()");
+            if let Err(err) = self.scene.accept_boolean_nudges(&context, &events) {
+                return Err(self.map_scene_err(&context, err));
+            }
         }
         Ok(res)
     }

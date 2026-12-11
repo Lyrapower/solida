@@ -8,6 +8,10 @@ use serde_json::json;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+/// ABI capability for the explicit Boolean approximation reporting policy.
+#[no_mangle]
+pub extern "C" fn sculta_boolean_nudge_policy_version() -> u32 { 2 }
+
 struct WasmState {
     next_id: u32,
     sessions: BTreeMap<u32, Scene>,
