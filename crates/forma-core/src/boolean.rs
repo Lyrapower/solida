@@ -27,6 +27,9 @@ use std::f64::consts::PI;
 
 const PLANE_EPS: f64 = 1e-7;
 
+mod exact;
+pub use exact::{take_weld_report, WeldReport};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BoolOp {
     Union,
@@ -2570,6 +2573,34 @@ const BOOL_FEATURE_RATIO: f64 = 32.0;
 /// Upper bound on normalized coordinates (keeps absolute tolerances far above f64 round-off).
 const BOOL_MAX_NORM_EXTENT: f64 = 1.0e6;
 
+/// Reject malformed public API inputs before triangulation/BVH indexing.
+/// This is structural validation, not a manifold or exactness certificate.
+fn validate_boolean_input(mesh: &PolyMesh) -> Result<(), String> {
+    if mesh.verts.iter().any(|v| !v.is_finite()) {
+        return Err("boolean input: non-finite vertex".into());
+    }
+    for face in &mesh.faces {
+        if face.verts.len() < 3 {
+            return Err("boolean input: face has fewer than three vertices".into());
+        }
+        for (i, &v) in face.verts.iter().enumerate() {
+            if v >= mesh.verts.len() {
+                return Err("boolean input: vertex index out of range".into());
+            }
+            if face.verts[..i].contains(&v) {
+                return Err("boolean input: repeated face vertex".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// True when booleans run on the exact kernel (the default; `SOLIDA_BOOLEAN=legacy` turns it off
+/// on native builds).
+pub fn exact_kernel_active() -> bool {
+    exact::use_exact()
+}
+
 pub fn boolean_op(
     a: &PolyMesh,
     b: &PolyMesh,
@@ -2577,6 +2608,8 @@ pub fn boolean_op(
     b_name: Option<&str>,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
+    validate_boolean_input(a)?;
+    validate_boolean_input(b)?;
     let res = boolean_op_unchecked(a, b, op, b_name, op_id)?;
     if let Some(msg) = silent_noop_reason(a, b, op, &res) {
         return Err(msg);
@@ -2845,6 +2878,9 @@ fn boolean_op_unchecked(
 ) -> Result<PolyMesh, String> {
     let bb_a = a.aabb();
     let bb_b = b.aabb();
+    if bb_a.is_valid() && bb_b.is_valid() && exact::use_exact() {
+        return exact::boolean_exact(a, b, op, b_name.map(|n| format!("bool:{n}")).as_deref(), op_id);
+    }
     if !bb_a.is_valid() || !bb_b.is_valid() {
         return Ok(match op {
             BoolOp::Union => {
@@ -3034,6 +3070,10 @@ pub fn boolean_batch(
     b_name: Option<&str>,
     op_id: u32,
 ) -> Result<PolyMesh, String> {
+    validate_boolean_input(a)?;
+    for tool in tools {
+        validate_boolean_input(tool)?;
+    }
     if tools.is_empty() {
         return Ok(a.clone());
     }
@@ -3041,6 +3081,31 @@ pub fn boolean_batch(
         return boolean_op(a, &tools[0], op, b_name, op_id);
     }
     if op == BoolOp::Intersect {
+        let mut acc = a.clone();
+        for t in tools {
+            acc = boolean_op(&acc, t, op, b_name, op_id)?;
+        }
+        return Ok(acc);
+    }
+    // Exact kernel: one pass, A op (T1 ∪ T2 ∪ ..). Overlapping tools are fine (their union is
+    // exact), so no disjoint grouping, pass cap or split fallback is needed.
+    if exact::use_exact() && a.aabb().is_valid() {
+        let refs: Vec<&PolyMesh> = tools.iter().filter(|t| t.aabb().is_valid()).collect();
+        if refs.is_empty() {
+            return Ok(a.clone());
+        }
+        let res = exact::boolean_exact_many(a, &refs, op, b_name.map(|n| format!("bool:{n}")).as_deref(), op_id)?;
+        // The silent-no-op safety net judges one tool at a time. When the batched result is empty
+        // or looks like A unchanged, redo the run tool by tool so that the net (and its message)
+        // applies exactly as without batching.
+        let suspicious = res.faces.is_empty()
+            || (res.verts.len() == a.verts.len() && {
+                let (va, vr) = (a.signed_volume(), res.signed_volume());
+                (va - vr).abs() <= 1e-12 * va.abs()
+            });
+        if !suspicious {
+            return Ok(res);
+        }
         let mut acc = a.clone();
         for t in tools {
             acc = boolean_op(&acc, t, op, b_name, op_id)?;
@@ -3271,6 +3336,20 @@ pub fn has_overlapping_components(mesh: &PolyMesh) -> bool {
 /// single triangle BVH finds candidate pairs across shells. A work budget bounds pathological
 /// layouts; when it runs out the result is `Unverified` instead of a multi-minute stall.
 pub fn check_overlapping_components(mesh: &PolyMesh) -> OverlapCheck {
+    let verdict = check_overlapping_components_legacy(mesh);
+    // The legacy check uses tolerances, so shells the exact kernel leaves touching along a face,
+    // edge or vertex read as "overlapping". Ask the exact kernel before rejecting.
+    if verdict != OverlapCheck::Clear && exact::use_exact() {
+        match exact::components_overlap_exact(mesh) {
+            Some(false) => return OverlapCheck::Clear,
+            Some(true) => return OverlapCheck::Overlap,
+            None => {}
+        }
+    }
+    verdict
+}
+
+fn check_overlapping_components_legacy(mesh: &PolyMesh) -> OverlapCheck {
     let n_faces = mesh.faces.len();
     if n_faces < 2 {
         return OverlapCheck::Clear;
@@ -3674,6 +3753,18 @@ pub fn check_self_intersections(mesh: &PolyMesh, budget: u64) -> OverlapCheck {
 /// Same as [`check_self_intersections`], also returning the world-space midpoint of the first
 /// self-intersecting triangle pair when `OverlapCheck::Overlap` is found.
 pub fn check_self_intersections_with_witness(mesh: &PolyMesh, budget: u64) -> (OverlapCheck, Option<Vec3>) {
+    let verdict = check_self_intersections_with_witness_legacy(mesh, budget);
+    if verdict.0 != OverlapCheck::Clear && exact::use_exact() {
+        match exact::self_intersects_exact(mesh) {
+            Some(false) => return (OverlapCheck::Clear, None),
+            Some(true) if verdict.0 == OverlapCheck::Unverified => return (OverlapCheck::Overlap, None),
+            _ => {}
+        }
+    }
+    verdict
+}
+
+fn check_self_intersections_with_witness_legacy(mesh: &PolyMesh, budget: u64) -> (OverlapCheck, Option<Vec3>) {
     // World axes first; thin diagonal geometry that defeats axis-aligned boxes gets fast
     // probes in the dominant edge frame and deterministic fallback frames before spending the
     // full budget.

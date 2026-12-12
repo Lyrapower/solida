@@ -1,0 +1,2 @@
+# Diamond whose edges pass exactly through the bore corners
+p = box(4,4,1) | cut(box(2,2,2)) | add(cyl(2, 1, segs=4))

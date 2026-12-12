@@ -1,0 +1,2 @@
+# Diamond tips 1/1024 into the stock (interference 1/262144)
+p = box(4,4,1) | cut(box(2,2,2)) | add(cyl(1.0009765625, 1, segs=4))

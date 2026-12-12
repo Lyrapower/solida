@@ -1,0 +1,26 @@
+flange.forma                 legacy     10.7ms ok=True  vol=2.575711     F=676    | exact      9.1ms ok=True  vol=2.575711     F=672    x0.86  
+mast1.forma                  legacy     15.2ms ok=True  vol=58.740572    F=358    | exact     16.6ms ok=True  vol=58.740571    F=412    x1.09  
+mast3.forma                  legacy     47.8ms ok=True  vol=174.051898   F=866    | exact     76.2ms ok=True  vol=174.051896   F=982    x1.6  
+mast6.forma                  legacy    134.1ms ok=True  vol=347.018886   F=1638   | exact    250.8ms ok=True  vol=347.018884   F=1906   x1.87  
+box_meters.forma             legacy      1.8ms ok=True  vol=2.4e-05      F=6      | exact      1.7ms ok=True  vol=2.4e-05      F=6      x0.94  
+box_mm.forma                 legacy      1.6ms ok=True  vol=24000.0      F=6      | exact      1.6ms ok=True  vol=24000.0      F=6      x1.05  
+bridge_vs_cantilever.forma   legacy      1.9ms ok=True  vol=1.3e-05      F=36     | exact      2.1ms ok=True  vol=1.3e-05      F=40     x1.14  
+floating_island.forma        legacy      1.6ms ok=True  vol=1.7e-05      F=12     | exact      1.7ms ok=True  vol=1.7e-05      F=24     x1.12  
+functional_bracket.forma     legacy     10.9ms ok=True  vol=2.6e-05      F=736    | exact     10.2ms ok=True  vol=2.6e-05      F=728    x0.93  
+h2d_dual_span.forma          legacy      1.7ms ok=True  vol=0.000256     F=6      | exact      1.7ms ok=True  vol=0.000256     F=6      x0.99  
+high_poly.forma              legacy     24.8ms ok=True  vol=5.6e-05      F=8192   | exact     24.0ms ok=True  vol=5.6e-05      F=8192   x0.97  
+hollow_closed.forma          legacy      1.7ms ok=True  vol=2.5e-05      F=24     | exact      1.7ms ok=True  vol=2.5e-05      F=24     x1.01  
+hollow_drained.forma         legacy      5.1ms ok=True  vol=2.5e-05      F=288    | exact      4.9ms ok=True  vol=2.5e-05      F=288    x0.97  
+invalid_syntax.forma         legacy      1.4ms ok=False vol=0            F=0      | exact      1.5ms ok=False vol=0            F=0      x1.03  line 2: expected ')', got end of input
+multi_color_ams.forma        legacy      2.0ms ok=True  vol=1.4e-05      F=60     | exact      2.0ms ok=True  vol=1.4e-05      F=44     x1.02  
+multi_color_enclosure.forma  legacy      2.2ms ok=True  vol=4.7e-05      F=106    | exact      2.4ms ok=True  vol=4.7e-05      F=106    x1.07  
+multi_part_clear.forma       legacy      1.6ms ok=True  vol=3.6e-05      F=12     | exact      1.6ms ok=True  vol=3.6e-05      F=12     x1.03  
+multi_part_collision.forma   legacy      1.6ms ok=True  vol=3.6e-05      F=12     | exact      1.6ms ok=True  vol=3.6e-05      F=12     x1.0  
+overhang_cone.forma          legacy      1.6ms ok=True  vol=4.4e-05      F=34     | exact      1.8ms ok=True  vol=4.4e-05      F=34     x1.07  
+oversized_part.forma         legacy      1.5ms ok=True  vol=0.064        F=6      | exact      1.6ms ok=True  vol=0.064        F=6      x1.06  
+p1s_cutter_zone.forma        legacy      1.6ms ok=True  vol=0.000645     F=6      | exact      1.5ms ok=True  vol=0.000645     F=6      x0.95  
+sls_batch.forma              legacy      4.0ms ok=True  vol=4e-05        F=416    | exact      4.0ms ok=True  vol=4e-05        F=416    x1.0  
+tall_unstable.forma          legacy      1.9ms ok=True  vol=7.5e-05      F=44     | exact      2.0ms ok=True  vol=7.5e-05      F=44     x1.08  
+thin_wall.forma              legacy      1.7ms ok=True  vol=1e-06        F=28     | exact      1.8ms ok=True  vol=1e-06        F=28     x1.04  
+unsupported_ceiling.forma    legacy      1.8ms ok=True  vol=1.6e-05      F=20     | exact      1.9ms ok=True  vol=1.6e-05      F=24     x1.06  
+upside_down_t.forma          legacy      1.8ms ok=True  vol=3.9e-05      F=28     | exact      1.8ms ok=True  vol=3.9e-05      F=28     x1.02  

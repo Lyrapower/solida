@@ -1,0 +1,269 @@
+{
+  "engine": {
+    "name": "sculta",
+    "version": "0.4.6",
+    "repo": "https://github.com/wrong-nebula/sculta",
+    "commit": "739a894047181249f900253cc953dec98a517fd4",
+    "build": "cargo build --release -p sculta-cli, Linux x86_64",
+    "run": "2026-12-10 PT"
+  },
+  "kernels": [
+    "exact"
+  ],
+  "seconds": 0.11,
+  "cases": [
+    {
+      "id": "core_in_bore",
+      "title": "Core added into the exact bore of a tube (same 64 segments)",
+      "kind": "exact",
+      "script": "p = cyl(2, 2, segs=64) | cut(cyl(1, 3, segs=64)) | add(cyl(1, 2, segs=64))",
+      "expected": {
+        "volume": 25.09238792436751,
+        "shells": 1,
+        "genus": 0
+      },
+      "exact": {
+        "verdict": "PASS",
+        "detail": {
+          "volume": 25.09238792436744,
+          "shells": 1,
+          "genus": 0,
+          "watertight": true,
+          "rel_volume_error": 2.8317063242517618e-15
+        }
+      }
+    },
+    {
+      "id": "core_in_bore_48_vs_64",
+      "title": "48-segment core into a 64-segment bore (facets cross)",
+      "kind": "exact",
+      "script": "p = cyl(2, 2, segs=64) | cut(cyl(1, 3, segs=64)) | add(cyl(1, 2, segs=48))",
+      "expected": {
+        "volume": 25.083354074865685,
+        "shells": 1,
+        "genus": null
+      },
+      "exact": {
+        "verdict": "SILENT_WRONG",
+        "detail": {
+          "volume": 25.08295022820339,
+          "shells": 1,
+          "genus": 36,
+          "watertight": true,
+          "rel_volume_error": 1.6100185847916333e-05
+        }
+      }
+    },
+    {
+      "id": "tube_onto_core",
+      "title": "Tube whose bore equals the core radius, added onto the core",
+      "kind": "exact",
+      "script": "p = cyl(1, 2, segs=64) | add(cyl(2, 2, segs=64) | cut(cyl(1, 3, segs=64)))",
+      "expected": {
+        "volume": 25.09238792436751,
+        "shells": 1,
+        "genus": 0
+      },
+      "exact": {
+        "verdict": "PASS",
+        "detail": {
+          "volume": 25.09238792436744,
+          "shells": 1,
+          "genus": 0,
+          "watertight": true,
+          "rel_volume_error": 2.8317063242517618e-15
+        }
+      }
+    },
+    {
+      "id": "shared_side_wall",
+      "title": "Two equal coaxial cylinders overlapping along z",
+      "kind": "exact",
+      "script": "p = cyl(1, 2, segs=64) | add(cyl(1, 2, segs=64), at=(0,0,1))",
+      "expected": {
+        "volume": 9.409645471637816,
+        "shells": 1,
+        "genus": 0
+      },
+      "exact": {
+        "verdict": "PASS",
+        "detail": {
+          "volume": 9.40964547163779,
+          "shells": 1,
+          "genus": 0,
+          "watertight": true,
+          "rel_volume_error": 2.8317063242517618e-15
+        }
+      }
+    },
+    {
+      "id": "face_on_face",
+      "title": "Box face exactly on a cylinder's flat end",
+      "kind": "exact",
+      "script": "p = cyl(1, 2, segs=64) | add(box(1,1,1), at=(0,0,1.5))",
+      "expected": {
+        "volume": 7.273096981091878,
+        "shells": 1,
+        "genus": 0
+      },
+      "exact": {
+        "verdict": "PASS",
+        "detail": {
+          "volume": 7.273096981091865,
+          "shells": 1,
+          "genus": 0,
+          "watertight": true,
+          "rel_volume_error": 1.7096565477028766e-15
+        }
+      }
+    },
+    {
+      "id": "line_contact",
+      "title": "Box side touching a cylinder along one edge",
+      "kind": "exact",
+      "script": "p = cyl(1, 2, segs=64) | add(box(2,2,2), at=(2,0,0))",
+      "expected": {
+        "volume": 14.273096981091879,
+        "shells": 2,
+        "genus": 0
+      },
+      "exact": {
+        "verdict": "SILENT_WRONG",
+        "detail": {
+          "volume": 14.272544992272962,
+          "shells": 1,
+          "genus": 0,
+          "watertight": true,
+          "rel_volume_error": 3.86733740860524e-05
+        }
+      }
+    },
+    {
+      "id": "point_contact",
+      "title": "Two cubes touching at one corner",
+      "kind": "exact",
+      "script": "p = box(2,2,2) | add(box(1,1,1), at=(1.5,1.5,1.5))",
+      "expected": {
+        "volume": 9.0,
+        "shells": 2,
+        "genus": 0
+      },
+      "exact": {
+        "verdict": "SILENT_WRONG",
+        "detail": {
+          "volume": 9.000057001083006,
+          "shells": 2,
+          "genus": 0,
+          "watertight": true,
+          "rel_volume_error": 6.33345366729543e-06
+        }
+      }
+    },
+    {
+      "id": "core_rotated_1e-7_deg",
+      "title": "Core rotated 1e-7 degrees inside its bore",
+      "kind": "intent",
+      "script": "p = cyl(2, 2, segs=64) | cut(cyl(1, 3, segs=64)) | add(cyl(1, 2, segs=64) | rot(0,0,1e-7))",
+      "expected": {
+        "volume": 25.092387924098574,
+        "shells": 1,
+        "genus": 64
+      },
+      "exact": {
+        "verdict": "g=0, 1 shell",
+        "detail": {
+          "volume": 25.092387924367472,
+          "shells": 1,
+          "genus": 0,
+          "watertight": true,
+          "rel_volume_error": 1.0716309413613223e-11
+        }
+      }
+    },
+    {
+      "id": "diamond_plug",
+      "title": "Diamond plug in a square bore, leaving four triangular through-holes",
+      "kind": "exact",
+      "script": "p = box(4,4,1) | cut(box(2,2,2)) | add(cyl(1.5, 1, segs=4))",
+      "expected": {
+        "volume": 15.5,
+        "shells": 1,
+        "genus": 4
+      },
+      "exact": {
+        "verdict": "PASS",
+        "detail": {
+          "volume": 15.5,
+          "shells": 1,
+          "genus": 4,
+          "watertight": true,
+          "rel_volume_error": 0.0
+        }
+      }
+    },
+    {
+      "id": "diamond_plug_tips_touch_bore",
+      "title": "Diamond whose four tips touch the bore walls (line contact)",
+      "kind": "exact",
+      "script": "p = box(4,4,1) | cut(box(2,2,2)) | add(cyl(1, 1, segs=4))",
+      "expected": {
+        "volume": 14.0,
+        "shells": 2,
+        "genus": 1
+      },
+      "exact": {
+        "verdict": "SILENT_WRONG",
+        "detail": {
+          "volume": 14.000108799390697,
+          "shells": 1,
+          "genus": 3,
+          "watertight": true,
+          "rel_volume_error": 7.771385049767535e-06
+        }
+      }
+    },
+    {
+      "id": "diamond_plug_tips_1_1024_deep",
+      "title": "Diamond tips 1/1024 into the stock (interference 1/262144)",
+      "kind": "exact",
+      "script": "p = box(4,4,1) | cut(box(2,2,2)) | add(cyl(1.0009765625, 1, segs=4))",
+      "expected": {
+        "volume": 14.003904342651367,
+        "shells": 1,
+        "genus": 4
+      },
+      "exact": {
+        "verdict": "PASS",
+        "detail": {
+          "volume": 14.003904342651367,
+          "shells": 1,
+          "genus": 4,
+          "watertight": true,
+          "rel_volume_error": 0.0
+        }
+      }
+    },
+    {
+      "id": "diamond_plug_covers_bore",
+      "title": "Diamond whose edges pass exactly through the bore corners",
+      "kind": "exact",
+      "script": "p = box(4,4,1) | cut(box(2,2,2)) | add(cyl(2, 1, segs=4))",
+      "expected": {
+        "volume": 16.0,
+        "shells": 1,
+        "genus": 0
+      },
+      "exact": {
+        "verdict": "PASS",
+        "detail": {
+          "volume": 16.0,
+          "shells": 1,
+          "genus": 0,
+          "watertight": true,
+          "rel_volume_error": 0.0
+        }
+      }
+    }
+  ],
+  "note": "The 'exact' column is sculta's only kernel; run_cases.py labels it 'exact' because that is how it is invoked (--kernels exact)."
+}

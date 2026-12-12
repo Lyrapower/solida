@@ -1,0 +1,2 @@
+# Box face exactly on a cylinder's flat end
+p = cyl(1, 2, segs=64) | add(box(1,1,1), at=(0,0,1.5))

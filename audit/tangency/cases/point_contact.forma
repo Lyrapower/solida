@@ -1,0 +1,2 @@
+# Two cubes touching at one corner
+p = box(2,2,2) | add(box(1,1,1), at=(1.5,1.5,1.5))

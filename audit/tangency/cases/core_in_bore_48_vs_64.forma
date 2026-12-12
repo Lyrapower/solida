@@ -1,0 +1,2 @@
+# 48-segment core into a 64-segment bore (facets cross)
+p = cyl(2, 2, segs=64) | cut(cyl(1, 3, segs=64)) | add(cyl(1, 2, segs=48))

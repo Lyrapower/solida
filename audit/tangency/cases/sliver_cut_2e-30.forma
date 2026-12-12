@@ -1,0 +1,2 @@
+# Cut that leaves a 2^-30-thick sliver of overlap removed (not nothing)
+p = box(2,2,2) | cut(box(2,2,2), at=(1.9999999990686774,0,0))

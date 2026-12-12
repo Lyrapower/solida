@@ -881,6 +881,13 @@ impl<'a> Parser<'a> {
         self.enter()?;
         let res = (|| {
             let mut cur = self.parse_add()?;
+            // With the exact kernel, a run of consecutive `add`s (or of consecutive `cut`s) is one
+            // boolean: A ∪ t1 ∪ t2 .. = A ∪ (t1 ∪ t2 ..) and A − t1 − t2 .. = A − (t1 ∪ t2 ..) hold
+            // exactly, nothing observes the intermediate parts, and every face of a boolean result
+            // carries the op id of the last op either way. One pass over the part instead of one
+            // per op is what makes long chains (lattices, hole rows) fast.
+            let batching = forma_core::boolean::exact_kernel_active();
+            let mut pending: Option<(BoolOp, Vec<PolyMesh>, usize, String, u32)> = None;
             while matches!(self.peek(), Tok::Pipe) {
                 self.bump();
                 let line = self.line();
@@ -889,11 +896,33 @@ impl<'a> Parser<'a> {
                     other => return Err(format!("line {line}: expected op name after '|', got {}", other.describe())),
                 };
                 let (pos_args, kw_args) = self.parse_call_args()?;
+                if batching && matches!(op_name.as_str(), "add" | "union" | "cut" | "sub" | "diff") {
+                    let ctx = format!("line {line}: | {op_name}()");
+                    if let Some(allowed) = allowed_pipe_kwargs(&op_name) {
+                        check_allowed_kwargs(&kw_args, allowed, &ctx)?;
+                    }
+                    check_positional_count(pos_args.len(), max_pipe_positional(&op_name), allowed_pipe_kwargs(&op_name), &ctx)?;
+                    let (kind, tools) = boolean_tools(&op_name, &pos_args, &kw_args, &ctx)?;
+                    match &mut pending {
+                        Some((k, acc, _, _, id)) if *k == kind => {
+                            acc.extend(tools);
+                            // keep the op counter where the one-op-at-a-time path would leave it
+                            *id = self.scene.next_op();
+                        }
+                        _ => {
+                            cur = self.flush_boolean_run(cur, pending.take())?;
+                            let id = self.scene.next_op();
+                            pending = Some((kind, tools, line, op_name, id));
+                        }
+                    }
+                    continue;
+                }
+                cur = self.flush_boolean_run(cur, pending.take())?;
                 let base = cur.as_mesh(&format!("line {line}: pipe into '{op_name}'"))?;
                 let next_mesh = self.apply_pipe_op(base, &op_name, pos_args, kw_args, line)?;
                 cur = Val::Mesh(next_mesh);
             }
-            Ok(cur)
+            self.flush_boolean_run(cur, pending.take())
         })();
         self.leave();
         res
@@ -2002,6 +2031,21 @@ impl<'a> Parser<'a> {
         Ok(Val::Mesh(mesh))
     }
 
+    fn flush_boolean_run(&mut self, cur: Val, run: Option<(BoolOp, Vec<PolyMesh>, usize, String, u32)>) -> Result<Val, String> {
+        let Some((kind, tools, line, op_name, op_id)) = run else {
+            return Ok(cur);
+        };
+        let ctx = format!("line {line}: | {op_name}()");
+        let base = cur.as_mesh(&format!("line {line}: pipe into '{op_name}'"))?;
+        let out = if tools.len() > 1 {
+            forma_core::boolean::boolean_batch(&base, &tools, kind, None, op_id)
+        } else {
+            forma_core::boolean::boolean_op(&base, &tools[0], kind, None, op_id)
+        }
+        .map_err(|e| format!("{ctx}: {e}"))?;
+        Ok(Val::Mesh(out))
+    }
+
     fn apply_pipe_op(
         &mut self,
         mesh: PolyMesh,
@@ -2030,42 +2074,13 @@ impl<'a> Parser<'a> {
         let op_id = self.scene.next_op();
         match op_name {
             "add" | "union" | "cut" | "sub" | "diff" | "intersect" => {
-                let kind = match op_name {
-                    "add" | "union" => BoolOp::Union,
-                    "intersect" => BoolOp::Intersect,
-                    _ => BoolOp::Difference,
-                };
-                let other_mesh = pos.first().or_else(|| kw.get("other")).ok_or(format!("{ctx}: missing operand"))?.as_mesh(&ctx)?;
-                let placements = if let Some(at) = kw.get("at") {
-                    let pts = at.as_vec3_list(&ctx)?;
-                    if pts.len() > MAX_BATCH_POINTS {
-                        return Err(format!("{ctx}: at=[...] count {} exceeds limit ({MAX_BATCH_POINTS})", pts.len()));
-                    }
-                    pts
+                let (kind, tools) = boolean_tools(op_name, &pos, &kw, &ctx)?;
+                mesh = if tools.len() > 1 {
+                    forma_core::boolean::boolean_batch(&mesh, &tools, kind, None, op_id)
                 } else {
-                    vec![Vec3::ZERO]
-                };
-                if placements.len() > 1 {
-                    let tools: Vec<PolyMesh> = placements
-                        .into_iter()
-                        .map(|p| {
-                            let mut inst = other_mesh.clone();
-                            if p.len_sq() > 1e-12 {
-                                inst.translate(p);
-                            }
-                            inst
-                        })
-                        .collect();
-                    mesh = forma_core::boolean::boolean_batch(&mesh, &tools, kind, None, op_id)
-                        .map_err(|e| format!("{ctx}: {e}"))?;
-                } else if let Some(&p) = placements.first() {
-                    let mut inst = other_mesh;
-                    if p.len_sq() > 1e-12 {
-                        inst.translate(p);
-                    }
-                    mesh = forma_core::boolean::boolean_op(&mesh, &inst, kind, None, op_id)
-                        .map_err(|e| format!("{ctx}: {e}"))?;
+                    forma_core::boolean::boolean_op(&mesh, &tools[0], kind, None, op_id)
                 }
+                .map_err(|e| format!("{ctx}: {e}"))?;
                 Ok(mesh)
             }
             "bevel" => {
@@ -2443,4 +2458,39 @@ pub fn eval_pipe(scene: &mut Scene, src: &str) -> Result<(), String> {
         pending_group: None,
     };
     p.run()
+}
+
+/// Operand(s) of a boolean pipe op: the kind and one tool per `at=` placement.
+fn boolean_tools(op_name: &str, pos: &[Val], kw: &HashMap<String, Val>, ctx: &str) -> Result<(BoolOp, Vec<PolyMesh>), String> {
+    let kind = match op_name {
+        "add" | "union" => BoolOp::Union,
+        "intersect" => BoolOp::Intersect,
+        _ => BoolOp::Difference,
+    };
+    let other_mesh = pos.first().or_else(|| kw.get("other")).ok_or(format!("{ctx}: missing operand"))?.as_mesh(ctx)?;
+    let placements = if let Some(at) = kw.get("at") {
+        let pts = at.as_vec3_list(ctx)?;
+        if pts.len() > MAX_BATCH_POINTS {
+            return Err(format!("{ctx}: at=[...] count {} exceeds limit ({MAX_BATCH_POINTS})", pts.len()));
+        }
+        pts
+    } else {
+        vec![Vec3::ZERO]
+    };
+    if placements.is_empty() {
+        return Err(format!("{ctx}: at=[] has no placements"));
+    }
+    Ok((
+        kind,
+        placements
+            .into_iter()
+            .map(|p| {
+                let mut inst = other_mesh.clone();
+                if p.len_sq() > 1e-12 {
+                    inst.translate(p);
+                }
+                inst
+            })
+            .collect(),
+    ))
 }

@@ -10,6 +10,8 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
 smallvec = { version = "1.16", features = ["serde"] }
+# Exact boolean kernel (pure Rust port of Manifold, Apache-2.0); see src/boolean/exact.rs
+manifold-rust = "=0.19.6"
 
 [lints]
 workspace = true

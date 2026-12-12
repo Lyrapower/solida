@@ -1,0 +1,2 @@
+# Box side touching a cylinder along one edge
+p = cyl(1, 2, segs=64) | add(box(2,2,2), at=(2,0,0))
