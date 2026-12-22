@@ -44,6 +44,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y binaryen
       - name: Build WASM and run npm smoke tests
         run: npm run build:wasm && npm test
+      - name: Read back native CLI scene GLB
+        run: |
+          cargo build --locked --release -p forma-cli
+          node tests/scene_glb_smoke.mjs target/release/forma
 
   local-path-guard:
     name: Local path guard

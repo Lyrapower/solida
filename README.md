@@ -32,7 +32,31 @@ Forma replaces headless Blender's 3D mesh modeling, boolean, and studio-preview 
 
 ## Quickstart
 
-### Option 1 — Zero-Install via npm (Cross-Platform WASM)
+**Testing this Solida fork?** The inherited CLI/package name is Forma.
+Use the fork checkout below to test this repository. Public npm and upstream
+release artifacts are separate distributions and may not include the fork's changes.
+
+### Option 1 — Run the fork's checked-in WASM locally (Node.js 18+)
+
+```bash
+git clone https://github.com/Lyrapower/solida.git
+cd solida
+node bin/forma.mjs eval --strict --scene --out scene.glb <<'EOF'
+base = box(3, 3, 0.4, z0=0)
+steam = sphere(0.5, at=(0, 0, 1.2))
+EOF
+node tests/scene_glb_smoke.mjs
+```
+
+The example exports two parts. The smoke reads indexed vertices from the
+GLB's default scene and checks each part's world-space bounds against the fixture,
+including the expected last-part-only behavior without `--scene`.
+No npm install, network service or GPU is needed after cloning.
+The checked-in WASM was tested on Linux/Node 24 at source revision
+[`8c7624b`](https://github.com/Lyrapower/solida/tree/8c7624bbf79dc2fe604e8a61bea6a6175679f3b8);
+the smoke is a narrow assembly regression, not a general geometry certificate.
+
+### Upstream npm — Zero-Install (Cross-Platform WASM)
 
 ```bash
 npx -y forma-3d eval --strict --out flange.glb --render flange.png --draw flange.svg <<'EOF'
@@ -44,12 +68,12 @@ section(flange, 0.0)
 EOF
 ```
 
-### Option 2 — Build Native Rust Binary (~1.7–1.8 MB)
+### Option 2 — Build the fork’s native Rust CLI
 
 ```bash
-git clone https://github.com/wrong-nebula/forma.git
-cd forma
-cargo build --release
+git clone https://github.com/Lyrapower/solida.git
+cd solida
+cargo build --locked --release -p forma-cli
 ./target/release/forma eval --strict --out flange.glb --render flange.png --draw flange.svg <<'EOF'
 flange = box(4, 2, 0.4)
   | mat("brushed_steel", color=(0.55, 0.68, 0.85), metallic=0.9, roughness=0.25)
@@ -69,11 +93,8 @@ EOF
 
 Forma is designed for drop-in agent use via **MCP**, **CLI**, **Agent Skills**, or **GBNF constrained decoding**:
 
-- **Let your coding agent set Forma up:** paste into Claude Code, Codex, Cursor, or Antigravity:
-  ```text
-  Run `curl -fsSL https://raw.githubusercontent.com/wrong-nebula/forma/main/docs/agent-setup.md`, read all of it, and set up Forma for me.
-  ```
-- **Agent setup runbook:** [`docs/agent-setup.md`](docs/agent-setup.md)
+- **Fork setup:** use the checkout-based Quickstart above; use the local CLI path when configuring an agent. Do not assume the upstream npm package or remote setup runbook is the fork.
+- **Inherited upstream agent setup runbook:** [`docs/agent-setup.md`](docs/agent-setup.md) (describes upstream distribution and setup, not a fork-specific install).
 - **LLM Agent Skill:** [`SKILL.md`](SKILL.md)
 - **Machine-readable index:** [`llms.txt`](llms.txt)
 - **Full agent integration guide:** [`AGENTS.md`](AGENTS.md)
