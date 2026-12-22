@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { multiSceneCode, runSceneGlbSmoke } from "./scene_glb_smoke.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -167,26 +168,8 @@ section(flange, 0.0)
   assert.ok(mmSvgText.includes("100.000 mm") && mmSvgText.includes("mm^3"), "SVG labels reflect --unit mm");
 
   // Multi-part CLI --scene parity (.glb/.obj/.3mf/.stl/.step + --render --view iso + --draw) and single-part NOTE
-  const multiCode = `
-    base = box(3, 3, 0.4, z0=0) | mat("wood", color=(0.25, 0.16, 0.10))
-    steam = sphere(0.5, at=(0, 0, 1.2)) | mat("steam", color=(1, 1, 1), alpha=0.3, double_sided=true)
-  `;
-  const noSceneGlb = join(tmp, "no-scene.glb");
-  const noSceneRun = await new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [cli, "eval", "--out", noSceneGlb], {
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let out = "";
-    let err = "";
-    child.stdout.on("data", (d) => (out += d.toString()));
-    child.stderr.on("data", (d) => (err += d.toString()));
-    child.on("error", reject);
-    child.on("close", (code) => resolve({ code, out, err }));
-    child.stdin.write(multiCode);
-    child.stdin.end();
-  });
-  assert.equal(noSceneRun.code, 0, noSceneRun.err);
-  assert.ok(noSceneRun.err.includes("--scene"), `expected --scene hint on stderr, got: ${noSceneRun.err}`);
+  const multiCode = multiSceneCode;
+  runSceneGlbSmoke(process.execPath, [cli]);
 
   const multiSceneObj = join(tmp, "multi-scene.obj");
   const multiScene3mf = join(tmp, "multi-scene.3mf");
