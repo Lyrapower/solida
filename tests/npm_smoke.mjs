@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { multiSceneCode, runSceneGlbSmoke } from "./scene_glb_smoke.mjs";
+import { multiSceneCode, runSceneGlbSmoke, sceneBounds } from "./scene_glb_smoke.mjs";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, statSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -335,6 +335,9 @@ section(flange, 0.0)
   });
 
   assert.equal(mcpResponses.length, 12);
+  assert.deepEqual(mcpResponses.map(r => r.id), requests.map(r => r.id));
+  assert.equal(mcpResponses[0].result.protocolVersion, "2024-11-05");
+  assert.deepEqual(mcpResponses[1].result.tools.map(t => t.name).sort(), ["eval", "export", "inspect", "tx"]);
   assert.equal(mcpResponses[1].result.tools.length, 4);
   assert.equal(mcpResponses[1].result.tools[0].inputSchema.properties.part.type, "string");
   for (let i = 2; i <= 9; i++) {
@@ -367,6 +370,15 @@ section(flange, 0.0)
   assert.equal(pngContent[1].mimeType, "image/png");
   assert.ok(Buffer.from(pngContent[1].data, "base64").subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47])));
   assert.ok(statSync(mcpGlb).size > 200 && statSync(mcpSceneGlb).size > 200 && statSync(mcpPng).size > 1000 && statSync(mcpIsoPng).size > 1000 && statSync(mcpSvg).size > 500);
+  // Independently read indexed GLB positions in the active scene, not just file size.
+  const sceneParts = sceneBounds(readFileSync(mcpSceneGlb));
+  const lastParts = sceneBounds(readFileSync(mcpGlb));
+  assert.equal(sceneParts.length, 3, "scene=true must export all three reachable fixture parts");
+  assert.equal(lastParts.length, 1, "default export must contain one reachable part");
+  const xCenters = (parts) => parts.map(b => (b[0] + b[3]) / 2).sort((a,b) => a-b);
+  assert.ok(xCenters(sceneParts).every((x,i) => Math.abs(x - 4*i) < 1e-6), JSON.stringify(sceneParts));
+  assert.ok(Math.abs(xCenters(lastParts)[0] - 4) < 1e-6, "last-part control must be edited p1 at x=4");
+  console.log("PASS MCP GLB readback: 3 reachable parts x=0,4,8; default p1 at x=4");
   // Verify MCP inspect({ lint: true }) reports clean lint
   const lintText = mcpResponses[8].result.content[0].text;
   assert.ok(lintText.includes("OK lint: 0 findings"), lintText);

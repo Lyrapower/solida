@@ -116,22 +116,30 @@ Forma is designed for drop-in agent use via **MCP**, **CLI**, **Agent Skills**, 
 - **Full agent integration guide:** [`AGENTS.md`](AGENTS.md)
 - **Constrained-decoding grammar:** [`grammar/forma_pipe.gbnf`](grammar/forma_pipe.gbnf) (`forma spec --gbnf`)
 
-### MCP Server Setup (`forma-mcp` / `npx -p forma-3d forma-3d-mcp`)
+### MCP server setup — run this Solida checkout
 
-Add Forma's MCP server (4 tools: `eval`, `inspect`, `tx`, `export` — **900 `o200k` tokens** total, with fused `eval(out=[])`, batched `export(paths=[])`, named `view`, `inspect(part/lint)`, delta-first `observe()`, staleness `sync:`, and opt-in `--log` JSONL session journaling across native & WASM) to any MCP client:
+To test **this fork**, clone it using the [local Quickstart](#quickstart). For MCP clients using a JSON `mcpServers` object (for example Claude Code and Cursor), set the command to Node and the argument to the absolute path of this checkout's stdio entry point:
 
 ```json
 {
   "mcpServers": {
-    "forma": {
-      "command": "npx",
-      "args": ["-y", "-p", "forma-3d", "forma-3d-mcp"]
+    "solida": {
+      "command": "node",
+      "args": ["/absolute/path/to/solida/bin/forma-mcp.mjs"]
     }
   }
 }
 ```
 
-Or invoke directly from any shell-capable agent:
+Use the absolute Node executable if your GUI client cannot find `node` on its PATH. For Codex, register the checkout-local server separately:
+
+```bash
+codex mcp add solida -- node /absolute/path/to/solida/bin/forma-mcp.mjs
+```
+
+[Verify the stdio server from the checkout](docs/how-to/connect-ai-agents.md#verify-the-mcp-server-over-stdio): the four tools are `eval`, `inspect`, `tx` and `export`. The public npm command `npx -y -p forma-3d forma-3d-mcp` runs an upstream distribution, not necessarily the Solida changes.
+
+Or invoke the locally built native CLI directly from any shell-capable agent (replace `forma` with the absolute checkout executable if it is not on PATH):
 ```bash
 forma spec                                                # ~485-token language reference
 forma eval --strict --critique --out out.glb script.forma # transactional eval + 0-tok clean critique
@@ -143,7 +151,7 @@ forma draw --out blueprint.svg script.forma               # dimensioned vector e
 
 ---
 
-## npm Package (`forma-3d`)
+## Upstream npm Package (`forma-3d`)
 
 [![npm version](https://img.shields.io/npm/v/forma-3d?color=7ae08c&label=npm%20forma-3d)](https://www.npmjs.com/package/forma-3d)
 

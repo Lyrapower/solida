@@ -6,30 +6,47 @@ Use this guide to connect an AI coding agent, cloud VM, or local LLM to Forma ov
 
 Forma exposes a stdio JSON-RPC 2.0 MCP server (`protocolVersion: "2024-11-05"`) with four tools (`eval`, `inspect`, `tx`, `export`) totaling `721` `o200k` tokens.
 
-### Zero-install setup with npm (`forma-3d-mcp`)
+### Checkout-local setup (recommended for Solida)
 
-Add the following entry to your MCP client configuration (`.mcp.json` for Claude Code, `.cursor/mcp.json` for Cursor, Antigravity `mcp_config.json`, or Codex MCP config):
+Clone the fork and enter its root:
+
+```bash
+git clone https://github.com/Lyrapower/solida.git
+cd solida
+```
+
+For clients using a JSON `mcpServers` object, such as Claude Code or Cursor, replace the example path with the absolute path to this checkout:
 
 ```json
 {
   "mcpServers": {
-    "forma": {
-      "command": "npx",
-      "args": ["-y", "-p", "forma-3d", "forma-3d-mcp"]
+    "solida": {
+      "command": "node",
+      "args": ["/absolute/path/to/solida/bin/forma-mcp.mjs"]
     }
   }
 }
 ```
 
+If the client cannot locate Node, use its absolute executable path. Codex uses its own CLI/TOML configuration. To register the same local server:
+
+```bash
+codex mcp add solida -- node /absolute/path/to/solida/bin/forma-mcp.mjs
+```
+
+See the [Codex MCP documentation](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) for client-specific configuration. No npm install is required for the checked-in WASM entry point; use Node.js 18+.
+
+**Upstream distribution:** `npx -y -p forma-3d forma-3d-mcp` starts the separately published upstream package. It does not verify this checkout.
+
 ### Native Rust binary setup (`forma-mcp`)
 
-If you built the native workspace (`cargo build --release`), point the client at `target/release/forma-mcp` for lower startup latency (both `forma-mcp` and `forma-3d-mcp` support `.blend` export whenever Blender is installed locally):
+If you built the native workspace (`cargo build --release`), point the client at this checkout’s `target/release/forma-mcp` for lower startup latency (both `forma-mcp` and `forma-3d-mcp` support `.blend` export whenever Blender is installed locally):
 
 ```json
 {
   "mcpServers": {
     "forma": {
-      "command": "/absolute/path/to/forma/target/release/forma-mcp"
+      "command": "/absolute/path/to/solida/target/release/forma-mcp"
     }
   }
 }
@@ -43,10 +60,10 @@ Send an `initialize` and `tools/list` request to confirm the server responds wit
 printf '%s\n%s\n' \
   '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' \
-  | npx -y -p forma-3d forma-3d-mcp
+  | node bin/forma-mcp.mjs
 ```
 
-Expected result: two JSON-RPC response lines where `id: 2` lists `eval`, `inspect`, `tx`, and `export`.
+Run from the Solida checkout root. Expected result: two JSON-RPC response lines where `id: 2` lists `eval`, `inspect`, `tx`, and `export`. For the existing full subprocess smoke, including the three-part scene and single-part control from actual exported geometry, run `npm test` in the checkout. This is not an interoperability test of every GUI client.
 
 ## Token-efficient agent sessions (batching, checkpoints, and progressive topic specs)
 
@@ -65,7 +82,7 @@ Expected result: two JSON-RPC response lines where `id: 2` lists `eval`, `inspec
 Agents with terminal access (Claude Code, Codex, `boat.dev`, E2B, Modal, Daytona) can use the drop-in [`SKILL.md`](../../SKILL.md) file directly with no MCP configuration:
 
 1. Copy [`SKILL.md`](../../SKILL.md) into your agent's skill directory (or keep it at the repository root).
-2. Instruct the agent to fetch the compiled language reference once with `npx forma-3d spec` (or `forma spec` natively) and run every script through `eval --strict`.
+2. Instruct the agent to fetch the compiled language reference once with `node bin/forma.mjs spec` from the checkout (or the locally built native `forma spec`) and run every script through `eval --strict`.
 3. Inspect the exit code in automation: `0` means valid geometry, `3` means strict invariant failure (`WT!=ok` or `NM>0`).
 
 ## Option C: Air-gapped / no-network sandboxes (ChatGPT VM & Custom GPTs)
@@ -92,7 +109,7 @@ print(forma.eval_pipe(
 For `llama.cpp`, `vLLM`, or `XGrammar`, export the embedded `Forma-Pipe` grammar directly from the CLI:
 
 ```bash
-npx forma-3d spec --gbnf > forma_pipe.gbnf
+node bin/forma.mjs spec --gbnf > forma_pipe.gbnf
 ```
 
 Pass `forma_pipe.gbnf` to your local sampler (for example `--grammar-file forma_pipe.gbnf` in `llama-cli` / `llama-server`) so the model emits syntactically valid `Forma-Pipe` statements on every generation.
