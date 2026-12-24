@@ -4,7 +4,9 @@
 
 Solida is a GPL-3.0 fork of [Sculta](https://github.com/wrong-nebula/sculta) (formerly Forma), a local Rust geometry engine for scripts and AI agents. The inherited CLI is still called `forma`.
 
-![Illustrated scene regression: default GLB contains one part; the --scene export contains both, with independent bounds checks](assets/scene-readback-hero.svg)
+![Actual GLB readback in motion: default export contains one part, the scene export contains two](assets/scene-readback.gif)
+
+<sub>Actual exported geometry decoded with VTK, shown with diagnostic flat shading (6-second loop, 145 KB). [Static explanation](assets/scene-readback-hero.svg) · [Reproduce the animation](scripts/render_scene_readback.py).</sub>
 
 **[Try it locally →](#quickstart)** · Node.js 18+ · No npm install, cloud key or GPU required after cloning.
 
