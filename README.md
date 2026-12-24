@@ -1,4 +1,18 @@
-# Forma
+# Solida
+
+**Make geometry. Check what survives export.**
+
+Solida is a GPL-3.0 fork of [Sculta](https://github.com/wrong-nebula/sculta) (formerly Forma), a local Rust geometry engine for scripts and AI agents. The inherited CLI is still called `forma`.
+
+![Illustrated scene regression: default GLB contains one part; the --scene export contains both, with independent bounds checks](assets/scene-readback-hero.svg)
+
+**[Try it locally →](#quickstart)** · Node.js 18+ · No npm install, cloud key or GPU required after cloning.
+
+One script makes a box and a sphere. The included smoke test reads the exported GLB, checks both reachable meshes and their world-space bounds, then checks the last-part-only control. This is a scoped regression, not a general geometry certificate. The exact Boolean work remains under development.
+
+## Upstream engine and benchmarks
+
+The following introduction, illustration and benchmarks are inherited from Forma/Sculta. They describe upstream results, not independently measured Solida speedups or a completed exact-kernel rewrite.
 
 **A ~1.7 MB native / ~0.8 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — CLI, WASM, and MCP server.**
 
