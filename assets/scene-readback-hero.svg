@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="400" viewBox="0 0 900 400" role="img" aria-labelledby="title desc">
+<title id="title">Solida — one script, two parts, independent GLB readback</title><desc id="desc">Illustration of the regression fixture: without the scene flag a sphere alone is exported; with the scene flag the sphere and base are both exported. The test checks reachable meshes and world bounds.</desc>
+<defs><linearGradient id="bg" x2="1" y2="1"><stop stop-color="#111c2c"/><stop offset="1" stop-color="#102b37"/></linearGradient><radialGradient id="sphere" cx=".33" cy=".24" r=".8"><stop stop-color="#b7f3ff"/><stop offset="1" stop-color="#237eaa"/></radialGradient></defs>
+<rect width="900" height="400" rx="24" fill="url(#bg)"/>
+<g font-family="system-ui, sans-serif"><text x="36" y="43" font-size="16" letter-spacing="3" fill="#80e5dc">SOLIDA / SCENE READBACK</text>
+<text x="36" y="85" font-size="33" font-weight="700" fill="#f3f9ff">Make geometry. Check what survives export.</text>
+<rect x="36" y="111" width="404" height="222" rx="15" fill="#0b1522" stroke="#34485b"/>
+<rect x="460" y="111" width="404" height="222" rx="15" fill="#0b1522" stroke="#49b8ab"/>
+<text x="58" y="144" font-size="16" fill="#b5c4d4">Default GLB · last part only</text><text x="482" y="144" font-size="16" fill="#b5c4d4">GLB with --scene · assembly</text>
+<g stroke="#57a1bc" stroke-width="1" fill="none" opacity=".3"><path d="M85 280l130 -55 152 55 -130 35z"/><path d="M509 280l130 -55 152 55 -130 35z"/></g>
+<circle cx="238" cy="220" r="39" fill="url(#sphere)"/><ellipse cx="238" cy="220" rx="16" ry="39" fill="none" stroke="#bcf5ff" opacity=".44"/><ellipse cx="238" cy="220" rx="39" ry="15" fill="none" stroke="#bcf5ff" opacity=".44"/>
+<g><path d="M555 259l105 -43 106 43 -105 43z" fill="#bd8558"/><path d="M555 259l106 43v16l-106 -43z" fill="#875737"/><path d="M661 302l105 -43v16l-105 43z" fill="#5e3c29"/></g><circle cx="662" cy="201" r="39" fill="url(#sphere)"/><ellipse cx="662" cy="201" rx="16" ry="39" fill="none" stroke="#bcf5ff" opacity=".44"/><ellipse cx="662" cy="201" rx="39" ry="15" fill="none" stroke="#bcf5ff" opacity=".44"/>
+<text x="58" y="316" fill="#f5bd83" font-size="17" font-weight="700">1 reachable part</text><text x="482" y="316" fill="#7ce6ce" font-size="17" font-weight="700">2 reachable parts</text>
+<text x="36" y="370" fill="#a9bccc" font-size="14">Fixture illustration, not a renderer screenshot · independent indexed-vertex bounds check</text></g></svg>
