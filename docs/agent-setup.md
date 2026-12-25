@@ -1,4 +1,6 @@
-# Set up Forma for the person you work with
+# Historical upstream Forma setup runbook
+
+**Using Solida? Start with the [checkout-local agent guide](how-to/connect-ai-agents.md#checkout-local-setup-recommended-for-solida) instead.** This file retains the upstream Forma installation examples; its npm and remote clone commands do not install the Solida fork. Do not apply them when the user requests this checkout. For the fork, stop here and use the linked guide.
 
 You are a coding agent with a shell, and the person is in this chat. Forma is a pure-Rust (~1.7 MB native / ~0.8 MB WASM) headless 3D polyhedral modeling engine with strict watertightness verification, a minimal 4-tool MCP server (`< 800` tokens), and a zero-GPU studio preview renderer. Follow these steps in order, and run each **Check** before moving on.
 
