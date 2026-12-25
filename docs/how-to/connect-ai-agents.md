@@ -54,7 +54,7 @@ If you built the native workspace (`cargo build --release`), point the client at
 
 ### Verify the MCP server over stdio
 
-Send an `initialize` and `tools/list` request to confirm the server responds with all four tools:
+This is a quick **server-only probe**, not a complete MCP client handshake. Send two requests to see whether the server answers:
 
 ```bash
 printf '%s\n%s\n' \
@@ -63,7 +63,7 @@ printf '%s\n%s\n' \
   | node bin/forma-mcp.mjs
 ```
 
-Run from the Solida checkout root. Expected result: two JSON-RPC response lines where `id: 2` lists `eval`, `inspect`, `tx`, and `export`. For the existing full subprocess smoke, including the three-part scene and single-part control from actual exported geometry, run `npm test` in the checkout. This is not an interoperability test of every GUI client.
+Run from the Solida checkout root. A real client must send `initialize` with `protocolVersion`, `capabilities`, and `clientInfo`, wait for a compatible response, then send `notifications/initialized` before `tools/list` ([MCP lifecycle](https://modelcontextprotocol.org/specification/2024-11-05/basic/lifecycle)). Expected probe result: two JSON-RPC response lines where `id: 2` lists `eval`, `inspect`, `tx`, and `export`. For the existing full subprocess smoke, including the three-part scene and single-part control from actual exported geometry, run `npm test` in the checkout. This is not an interoperability test of every GUI client.
 
 ## Token-efficient agent sessions (batching, checkpoints, and progressive topic specs)
 

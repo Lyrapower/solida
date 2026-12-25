@@ -12,6 +12,8 @@ Solida is a GPL-3.0 fork of [Sculta](https://github.com/wrong-nebula/sculta) (fo
 
 One script makes a box and a sphere. The included smoke test reads the exported GLB, checks both reachable meshes and their world-space bounds, then checks the last-part-only control. This is a scoped regression, not a general geometry certificate. The exact Boolean work remains under development.
 
+External contribution: Lyrapower's analytic four-through-hole Boolean regression and OCCT reference were merged into [brep-bench #320](https://github.com/bmander/brep-bench/pull/320). This is a contributed test case, not a Solida scoreboard result.
+
 ## Upstream engine and benchmarks
 
 The following introduction, illustration and benchmarks are inherited from Forma/Sculta. They describe upstream results, not independently measured Solida speedups or a completed exact-kernel rewrite.
