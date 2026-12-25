@@ -1,11 +1,12 @@
-# Forma
+# Solida
 
-> A ~1.7 MB native / ~0.8 MB WASM pure-Rust headless 3D polyhedral modeling engine built for AI agents — Unix CLI, WASM library, and minimal-schema MCP server. Single static binary, zero GPU required, strict watertight solid verification, ~16.9 ms cold-start eval + export.
+> Local geometry scripting and export for agents, GPL-3.0 fork of [Sculta](https://github.com/wrong-nebula/sculta) (formerly Forma). CLI and language keep the inherited `forma` identity. For this fork, clone the repository and use its local Node/WASM entry points; public npm artifacts are upstream. Historical engine metrics and reference reports below are inherited.
 
 ## Repository Map
 
+- [Checkout-local agent setup](docs/how-to/connect-ai-agents.md): Start here for the fork's MCP and CLI, including a local stdio test.
 - [SKILL.md](SKILL.md): Ready-to-use Agent Skill (`name: forma`) with token-efficient workflow, full syntax cheat sheet, verified recipes, and troubleshooting
-- [docs/agent-setup.md](docs/agent-setup.md): Step-by-step agent-driven setup runbook (interactive install, MCP wiring, skill install, and verified smoke test)
+- [docs/agent-setup.md](docs/agent-setup.md): Historical upstream setup runbook; not the fork installation path
 - [README.md](README.md): Overview, quickstart, npm/CLI/MCP usage, and full 12-model / 9-lab benchmarks
 - [AGENTS.md](AGENTS.md): Step-by-step integration guide for AI agents (MCP, CLI, constrained decoding, feedback loop)
 - [grammar/forma_pipe.gbnf](grammar/forma_pipe.gbnf): Formal GBNF grammar for zero-syntax-error constrained decoding (llama.cpp, vLLM, XGrammar)
@@ -25,18 +26,16 @@
 ## Quick Commands
 
 ```bash
-# Build release binaries (~1.7–1.8 MB stripped native)
-cargo build --release
-
-# Print the concise language spec (~485 o200k tokens) or formal GBNF grammar
-./target/release/forma spec
-./target/release/forma spec --gbnf
-
-# Evaluate a Forma-Pipe script, verify watertightness, export .glb/.step/.3mf/.stl/.obj/.blend, render 4-view .png, draw .svg blueprint (add --scene for multi-part assemblies)
-./target/release/forma eval --strict --out part.glb --render preview.png --draw blueprint.svg script.forma
-
-# Run stdio MCP server (4 tools: eval, inspect, tx, export)
-./target/release/forma-mcp
+git clone https://github.com/Lyrapower/solida.git
+cd solida
+# Node.js 18+, no npm install after cloning
+node bin/forma.mjs spec
+node bin/forma.mjs spec --gbnf
+node bin/forma.mjs eval --strict --scene --out part.glb script.forma
+node tests/scene_glb_smoke.mjs
+# MCP clients: command node, args ["/absolute/path/to/solida/bin/forma-mcp.mjs"]
+# Optional native build of this checkout
+cargo build --locked --release
 ```
 
 ## Forma-Pipe Language Reference (Z-up; numbers are in your model unit, default meters)
@@ -71,7 +70,7 @@ cargo build --release
   - `features(part)` (alias `facts(part)`) — compile & cache compact CAD facts (planar mounting regions, cylindrical bores/bosses with axis/radius/center/height, XYZ symmetry, opposite-wall thickness); also available via MCP `inspect({ part })` and CLI `forma inspect <file.(glb|obj|stl)>`
   - `del("name")` — remove a named part from `scene.parts`
 
-## Supported Runtimes & Deployment Targets
+## Inherited upstream runtime and deployment reference
 
 - **Edge & Browsers (zero `node:*` imports):** Cloudflare Workers (zero boilerplate — `workerd` condition auto-imports `forma.wasm` via `lib/workerd.mjs`), Vercel Edge / Netlify Edge / Fastly (`import wasm from "forma-3d/forma.wasm"; await exportMesh(code, "glb", { wasm })`), Deno Deploy, Supabase Edge Functions, and browsers/Web Workers (`loadForma(fetch("/forma.wasm"))`).
 - **Cloud & Serverless:** AWS Lambda (`x86_64` & `aarch64` via `forma-3d` Node runtime, static `musl` binary, or Lambda Layer with `sandbox/forma.py`), AWS ECS/Fargate/App Runner, Cloudflare Containers, Google Cloud Run, Fly.io, Azure Container Apps, Railway, Render (via `< 5 MB` `FROM scratch` `Dockerfile`).
