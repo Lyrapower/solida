@@ -1,4 +1,6 @@
-# Using Forma with AI Agents
+# Using Solida with AI Agents
+
+Solida is a GPL-3.0 fork of [Sculta](https://github.com/wrong-nebula/sculta) (formerly Forma). This guide preserves the inherited CLI, language, tool names and upstream reference figures. Use the fork checkout for fork-specific tests; the npm package is a separate upstream distribution.
 
 Forma is a ~1.7 MB native (~0.8 MB WASM) pure-Rust headless 3D polyhedral modeling engine built so any LLM or coding agent can create, inspect, and export watertight 3D models in milliseconds with minimal token overhead.
 
@@ -8,24 +10,27 @@ Forma is a ~1.7 MB native (~0.8 MB WASM) pure-Rust headless 3D polyhedral modeli
 
 `forma-mcp` is a stateful stdio JSON-RPC 2.0 server with **4 tools** totaling **~1,000 `o200k` tokens** (including the compact `Forma-Pipe` syntax spec and advertised topic ops), with full Native ↔ WASM (`forma-3d-mcp`) parity, automatic zero-token-when-clean lint on `eval`, and optional `--log <path>` / `FORMA_MCP_LOG` JSONL session journaling.
 
-Build the binary once:
+Clone the fork (Node.js 18+, no npm install needed after cloning):
 ```bash
-cargo build --release
+git clone https://github.com/Lyrapower/solida.git
+cd solida
 ```
 
-Add to your MCP client config (Claude Code, Cursor, Codex, Antigravity, etc.) — either zero-install via npm (`forma-3d`) or pointing directly at the compiled native binary:
+For a client using JSON `mcpServers` (such as Claude Code or Cursor), replace the example path with the absolute checkout path:
 ```json
 {
   "mcpServers": {
-    "forma": {
-      "command": "npx",
-      "args": ["-y", "-p", "forma-3d", "forma-3d-mcp"]
+    "solida": {
+      "command": "node",
+      "args": ["/absolute/path/to/solida/bin/forma-mcp.mjs"]
     }
   }
 }
 ```
 
-> Also see [`docs/agent-setup.md`](docs/agent-setup.md) for an agent-driven interactive setup runbook and [`SKILL.md`](SKILL.md) for a compact, drop-in Agent Skill file ready for LLM skill loaders.
+For Codex and the stdio check, see the [checkout-local guide](docs/how-to/connect-ai-agents.md#checkout-local-setup-recommended-for-solida). For a native build from this checkout use `cargo build --locked --release` and point the client at its absolute `target/release/forma-mcp` path. The public `npx -y -p forma-3d forma-3d-mcp` is upstream, not this checkout.
+
+> See [`SKILL.md`](SKILL.md) for the inherited skill and [`docs/agent-setup.md`](docs/agent-setup.md) for the historical upstream setup runbook.
 
 ### Exposed Tools
 | Tool | Purpose |
@@ -39,16 +44,16 @@ Add to your MCP client config (Claude Code, Cursor, Codex, Antigravity, etc.) �
 
 ## 2. Use via Shell / Unix CLI (`forma`)
 
-If your agent already has a shell tool, you don't even need MCP—pipe scripts directly into `forma`:
+From the Solida checkout root, use its checked-in WASM (`node bin/forma.mjs`); subsequent `forma` references denote a native binary built from this checkout, or this local Node CLI. You do not need MCP for the shell path:
 
 ```bash
 # 1. Read the compact zero-shot language spec (~485 o200k tokens) and optional topics
-forma spec
-forma spec --topic deform   # also: curves, uv, remesh, scene
+node bin/forma.mjs spec
+node bin/forma.mjs spec --topic deform   # also: curves, uv, remesh, scene
 
 # 2. Build, verify watertightness + zero-overhead critique, export CAD/mesh, and render a 4-view preview in ~15 ms
 #    (Add --scene for multi-part scripts so ALL named parts export/render together!)
-forma eval --strict --critique --scene --out part.glb --render preview.png --draw blueprint.svg <<'EOF'
+node bin/forma.mjs eval --strict --critique --scene --out part.glb --render preview.png --draw blueprint.svg <<'EOF'
 flange = box(4, 2, 0.4)
   | mat("steel", color=(0.55, 0.68, 0.85), metallic=0.9, roughness=0.25)
   | cut(cyl(0.5, 1))
@@ -57,7 +62,7 @@ section(flange, 0.0)
 EOF
 
 # 3. Standalone deterministic geometric lint + pairwise assembly contact graph
-forma lint --json script.forma
+node bin/forma.mjs lint --json script.forma
 ```
 
 Example compact diagnostic returned to the agent (~85 tokens):
