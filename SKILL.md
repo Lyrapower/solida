@@ -1,26 +1,36 @@
 ---
 name: forma
-description: Create, modify, inspect, render, and export watertight 3D polyhedral models in milliseconds using Forma (a ~1.7 MB native / ~0.8 MB WASM pure-Rust headless 3D modeling engine). Use whenever a task involves 3D mesh/CAD generation, mechanical parts, gears, enclosures, brackets, threads, lofts, pipes, booleans, .glb/faceted .step/.3mf/.stl/.obj/.blend export, 4-view .png studio previews, or dimensioned .svg engineering blueprints.
+description: Create, modify, inspect, render, and export 3D polyhedral models using the local Solida checkout (Sculta fork, inherited Forma-Pipe language and tool names). Use for 3D mesh/CAD, mechanical parts, booleans, .glb/faceted .step/.3mf/.stl/.obj/.blend export, studio previews and engineering blueprints.
 ---
 
-# Forma — Headless 3D Modeling Skill
+# Solida checkout — inherited Forma modeling skill
+
+Solida is a GPL-3.0 fork of [Sculta](https://github.com/wrong-nebula/sculta) (formerly Forma). The skill identifier and language remain `forma`. The performance figures and recipes below are inherited upstream material, not fresh Solida benchmarks. To evaluate this fork, use the checked-in WASM or a native build from this checkout; do not substitute the public npm distribution.
 
 Forma is a lightweight pure-Rust headless 3D modeling engine (~1.7 MB native / ~0.8 MB WASM) built for AI agents. It evaluates a compact declarative pipe language (`Forma-Pipe`) into strict, watertight polyhedral solid geometry in ~5–17 ms with zero GPU required.
 
 ## 1. Choose Your Interface
 
 ### Option A — MCP Server (preferred for iterative modeling)
-Connect `forma-mcp` (native binary) or `npx -y -p forma-3d forma-3d-mcp` (zero-install WASM via npm):
+Clone [Solida](https://github.com/Lyrapower/solida) first (Node.js 18+; no npm install after cloning):
+```bash
+git clone https://github.com/Lyrapower/solida.git
+cd solida
+```
+
+Use the absolute path of the checkout for MCP clients with a JSON `mcpServers` object:
 ```json
 {
   "mcpServers": {
-    "forma": {
-      "command": "npx",
-      "args": ["-y", "-p", "forma-3d", "forma-3d-mcp"]
+    "solida": {
+      "command": "node",
+      "args": ["/absolute/path/to/solida/bin/forma-mcp.mjs"]
     }
   }
 }
 ```
+For Codex, see the [checkout-local setup](https://github.com/Lyrapower/solida/blob/main/docs/how-to/connect-ai-agents.md#checkout-local-setup-recommended-for-solida). The public `npx -y -p forma-3d forma-3d-mcp` starts upstream, not this checkout.
+
 Exposed tools (4 tools, 900 `o200k` tokens total, Native = WASM parity; optional `--log <path>` JSONL session journal):
 - `eval` — Run transactional `Forma-Pipe` code (`strict: true` auto-rolls back any non-manifold result) and return a delta-first spatial diff (`WT`, `NM`, `g`, `vol`, `bbox`, `size`, tags; collapses unchanged healthy parts on >2-part edits and reports `sync:` staleness when prior renders/exports are outdated). Pass `out: ["preview.png", "scene.glb"]` (plus `scene`, `size`, `view`) to build, render, and export in **1 turn**.
 - `inspect` — Read scene invariants without mutating state, drill into one part (`part: "name"`), run deterministic craftsmanship lint + pairwise contact graph (`lint: true`), or load domain specs (`topic: "deform"|"curves"|"uv"|"remesh"|"scene"`).
@@ -28,18 +38,18 @@ Exposed tools (4 tools, 900 `o200k` tokens total, Native = WASM parity; optional
 - `export` — Export to `.glb`, `.step`, `.3mf`, `.stl`, `.obj`, `.svg`, `.png` (~2.8 ms studio render), or `.blend` (via local Blender bridge); supports `paths: [...]` batching, `scene: true` multi-part export/render, and `view: "quad|front|back|right|left|top|iso"`.
 
 ### Option B — CLI (single-shot Unix pipes)
-Use either the compiled native binary (`forma`) or the cross-platform npm CLI (`npx -y forma-3d`):
+From the Solida checkout root, use `node bin/forma.mjs`. A native `forma` binary built from this checkout is also supported; subsequent `forma` examples refer to that local binary, not upstream npm. The first command below tests the checked-in WASM.
 ```bash
-forma spec                                       # Print ~485-token core language reference
-forma spec --topic deform                        # Load advanced topic: deform | curves | uv | remesh | scene
-forma spec --gbnf                                # Print GBNF grammar for constrained decoding
-forma lint --json script.forma                   # Deterministic Layer A lint + contact graph
+node bin/forma.mjs spec                         # Print core language reference
+node bin/forma.mjs spec --topic deform                        # Load advanced topic: deform | curves | uv | remesh | scene
+node bin/forma.mjs spec --gbnf                  # Print GBNF grammar for constrained decoding
+node bin/forma.mjs lint --json script.forma                   # Deterministic Layer A lint + contact graph
 
 # Multi-part export/render: ALWAYS pass --scene to include ALL named parts!
 # (Omitting --scene exports ONLY the last-modified part.)
-forma eval --strict --critique --scene \
-  --out scene.glb \                              # .glb, .blend, .obj, .3mf, .stl, or .step
-  --render preview.png \                         # --view quad|front|back|right|left|top|iso
+node bin/forma.mjs eval --strict --critique --scene \
+  --out scene.glb \
+  --render preview.png \
   --draw blueprint.svg <<'EOF'
 ...Forma-Pipe script...
 EOF
