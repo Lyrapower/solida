@@ -12,7 +12,7 @@ Solida is a GPL-3.0 fork of [Sculta](https://github.com/wrong-nebula/sculta) (fo
 
 One script makes a box and a sphere. The included smoke test reads the exported GLB, checks both reachable meshes and their world-space bounds, then checks the last-part-only control. This is a scoped regression, not a general geometry certificate. The exact Boolean work remains under development.
 
-External contribution: Lyrapower's analytic four-through-hole Boolean regression and OCCT reference were merged into [brep-bench #320](https://github.com/bmander/brep-bench/pull/320). This is a contributed test case, not a Solida scoreboard result.
+**External contribution:** Lyrapower's [four-through-hole Boolean fixture](https://github.com/bmander/brep-bench/blob/46115e3442523b1e97bdefa4febe9d7fae1167d7/cases/boolean/diamond-plug-square-bore.md) and OCCT reference were merged in [brep-bench #320](https://github.com/bmander/brep-bench/pull/320). Three other kernels have merged implementations and contributor-reported passes for this case: [next.BREP](https://github.com/bmander/brep-bench/pull/337), [SolidCraft](https://github.com/bmander/brep-bench/pull/350), and [SpringRep](https://github.com/bmander/brep-bench/pull/352). These are fixture results, not independent Solida runs.
 
 ## Upstream engine and benchmarks
 
