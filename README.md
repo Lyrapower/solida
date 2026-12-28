@@ -10,7 +10,7 @@ Solida is a GPL-3.0 fork of [Sculta](https://github.com/wrong-nebula/sculta) (fo
 
 **[Try it locally →](#quickstart)** · Node.js 18+ · No npm install, cloud key or GPU required after cloning.
 
-One script makes a box and a sphere. The included smoke test reads the exported GLB, checks both reachable meshes and their world-space bounds, then checks the last-part-only control. This is a scoped regression, not a general geometry certificate. The exact Boolean work remains under development.
+One script makes a box and a sphere. Check **your exported GLB** directly: the local checker reads both reachable meshes and checks their world-space bounds against the demo fixture. A separate smoke test exercises the last-part-only control. This is a scoped regression, not a general geometry certificate. The exact Boolean work remains under development.
 
 **External contribution:** Lyrapower's [four-through-hole Boolean fixture](https://github.com/bmander/brep-bench/blob/46115e3442523b1e97bdefa4febe9d7fae1167d7/cases/boolean/diamond-plug-square-bore.md) and OCCT reference were merged in [brep-bench #320](https://github.com/bmander/brep-bench/pull/320). Three other kernels have merged implementations and contributor-reported passes for this case: [next.BREP](https://github.com/bmander/brep-bench/pull/337), [SolidCraft](https://github.com/bmander/brep-bench/pull/350), and [SpringRep](https://github.com/bmander/brep-bench/pull/352). These are fixture results, not independent Solida runs.
 
@@ -63,12 +63,16 @@ node bin/forma.mjs eval --strict --scene --out scene.glb <<'EOF'
 base = box(3, 3, 0.4, z0=0)
 steam = sphere(0.5, at=(0, 0, 1.2))
 EOF
-node tests/scene_glb_smoke.mjs
+node tests/scene_glb_smoke.mjs --check-demo-glb ./scene.glb
 ```
 
-The example exports two parts. The smoke reads indexed vertices from the
-GLB's default scene and checks each part's world-space bounds against the fixture,
-including the expected last-part-only behavior without `--scene`.
+The checker reads the **actual file you just exported**, without generating a replacement.
+Expected: `PASS demo GLB: two active parts with expected bounds`.
+It reads indexed vertices in the default scene and checks both parts' world-space
+bounds against this specific box-and-sphere fixture (not arbitrary GLBs).
+A missing, malformed or last-part-only file fails with a nonzero exit.
+For the full standalone regression, including an inactive-root control, run
+`node tests/scene_glb_smoke.mjs` separately.
 No npm install, network service or GPU is needed after cloning.
 The checked-in WASM was tested on Linux/Node 24 at source revision
 [`8c7624b`](https://github.com/Lyrapower/solida/tree/8c7624bbf79dc2fe604e8a61bea6a6175679f3b8);
