@@ -2,7 +2,7 @@
 // Not a general glTF validator. Unsupported features fail rather than count as proof.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, constants, fstatSync, mkdtempSync, openSync, readSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,6 +16,7 @@ export const multiSceneCode = `
 const baseBounds = [-1.5, 0, -1.5, 1.5, 0.4, 1.5];
 const steamBounds = [-0.5, 0.7, -0.5, 0.5, 1.7, 0.5];
 const tol = 1e-6;
+const maxGlbBytes = 8*1024*1024;
 const identity = [1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1];
 const uint = (n) => Number.isSafeInteger(n) && n >= 0;
 function at(list, i) {
@@ -51,7 +52,7 @@ function mul(a,b) {
   });
 }
 function decodeGlb(b) {
-  assert.ok(b.length >= 28 && b.length <= 8*1024*1024, "GLB size");
+  assert.ok(b.length >= 28 && b.length <= maxGlbBytes, "GLB size");
   assert.equal(b.toString("ascii",0,4), "glTF");
   assert.equal(b.readUInt32LE(4),2);
   assert.equal(b.readUInt32LE(8),b.length);
@@ -120,17 +121,42 @@ function matches(actual,expected) {
   return actual.length===expected.length &&
     (expected.every((b,i)=>close(actual[i],b)) || [...expected].reverse().every((b,i)=>close(actual[i],b)));
 }
+// Read only the supplied regular file, with a hard byte cap before decoding.
+function readGlbFile(path) {
+  const fd=openSync(path,constants.O_RDONLY | constants.O_NONBLOCK);
+  try {
+    const st=fstatSync(fd);
+    assert.ok(st.isFile() && st.size>=28 && st.size<=maxGlbBytes,"GLB file size/type");
+    const bytes=Buffer.alloc(st.size+1);
+    let n=0;
+    while (n<bytes.length) {
+      const got=readSync(fd,bytes,n,bytes.length-n,null);
+      if (!got) break;
+      n+=got;
+    }
+    assert.equal(n,st.size,"GLB file size changed during read");
+    return bytes.subarray(0,n);
+  } finally {
+    closeSync(fd);
+  }
+}
+function checkDemoGlb(path) {
+  const bounds=sceneBounds(readGlbFile(path));
+  assert.ok(matches(bounds,[baseBounds,steamBounds]),"Expected both demo parts: "+JSON.stringify(bounds));
+  console.log("PASS demo GLB: two active parts with expected bounds",JSON.stringify(bounds));
+}
+
 export function runSceneGlbSmoke(command,args=[]) {
   const tmp=mkdtempSync(join(tmpdir(),"forma-scene-glb-"));
   try {
-    const run=(name,flags)=>{
+    const run=(name,flags,input=multiSceneCode)=>{
       const path=join(tmp,name);
       const proc=spawnSync(command,[...args,"eval","--strict",...flags,"--out",path],{
-        input:multiSceneCode,encoding:"utf8",timeout:30000,maxBuffer:1024*1024,
+        input,encoding:"utf8",timeout:30000,maxBuffer:1024*1024,
       });
       assert.ifError(proc.error);
       assert.equal(proc.status,0,proc.stderr);
-      const bytes=readFileSync(path);
+      const bytes=readGlbFile(path);
       return {bytes,bounds:sceneBounds(bytes),stderr:proc.stderr};
     };
     const whole=run("scene.glb",["--scene"]);
@@ -157,6 +183,30 @@ export function runSceneGlbSmoke(command,args=[]) {
     assert.ok(last.stderr.includes("--scene"),last.stderr);
     assert.ok(matches(last.bounds,[steamBounds]),JSON.stringify(last.bounds));
     assert.ok(!matches(last.bounds,[baseBounds,steamBounds]),"last-part export must fail the full-scene contract");
+    // Exercise the actual visitor command on the unstyled README fixture.
+    // Overwrite the same path with a successful (but incomplete) CLI export.
+    const demoCode="base = box(3, 3, 0.4, z0=0)\nsteam = sphere(0.5, at=(0, 0, 1.2))\n";
+    const demoPath=join(tmp,"visitor.glb");
+    const check=(path,pass)=>{
+      const proc=spawnSync(process.execPath,[fileURLToPath(import.meta.url),"--check-demo-glb",path],{
+        encoding:"utf8",timeout:30000,maxBuffer:1024*1024,
+      });
+      assert.ifError(proc.error);
+      assert.equal(proc.signal,null);
+      assert.equal(proc.status,pass?0:1,proc.stdout+proc.stderr);
+      assert.equal(proc.stdout.includes("PASS demo GLB:"),pass);
+    };
+    run("visitor.glb",["--scene"],demoCode);
+    check(demoPath,true);
+    run("visitor.glb",[],demoCode);
+    check(demoPath,false);
+    writeFileSync(demoPath,Buffer.alloc(28));
+    check(demoPath,false);
+    truncateSync(demoPath,maxGlbBytes+1);
+    check(demoPath,false);
+    rmSync(demoPath);
+    check(demoPath,false);
+    console.log("PASS visitor GLB: exact path accepted; same-path last-part, malformed, oversized and missing files rejected");
     console.log("PASS GLB: two active parts with expected bounds; last-part and inactive-root controls rejected as scenes",JSON.stringify({scene:whole.bounds,last:last.bounds}));
   } finally {
     rmSync(tmp,{recursive:true,force:true});
@@ -164,6 +214,12 @@ export function runSceneGlbSmoke(command,args=[]) {
 }
 if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   const native=process.argv[2];
-  assert.ok(!native || process.argv.length===3,"usage: node tests/scene_glb_smoke.mjs [native-binary]");
-  runSceneGlbSmoke(native?resolve(native):process.execPath,native?[]:[fileURLToPath(new URL("../bin/forma.mjs",import.meta.url))]);
+  const usage="usage: node tests/scene_glb_smoke.mjs [native-binary | --check-demo-glb FILE]";
+  if (native==="--check-demo-glb") {
+    assert.ok(process.argv.length===4 && process.argv[3],usage);
+    checkDemoGlb(process.argv[3]);
+  } else {
+    assert.ok(process.argv.length<=3,usage);
+    runSceneGlbSmoke(native?resolve(native):process.execPath,native?[]:[fileURLToPath(new URL("../bin/forma.mjs",import.meta.url))]);
+  }
 }
