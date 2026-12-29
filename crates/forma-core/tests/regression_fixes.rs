@@ -281,7 +281,7 @@ fn test_glb_omits_unused_texcoord0_and_welds_smooth_vertices_without_45deg_split
 
     fn count_unique_pos_normal_pairs(mesh: &PolyMesh) -> usize {
         let cn = mesh.compute_corner_normals();
-        let mut uniq: HashSet<([i64; 3], [i64; 3])> = HashSet::new();
+        let mut uniq: HashSet<([u32; 3], [i64; 3])> = HashSet::new();
         for (fi, f) in mesh.faces.iter().enumerate() {
             let raw_n = mesh.face_normal(fi);
             for [ca, cb, cc] in mesh.triangulate_face_corners(fi) {
@@ -309,11 +309,7 @@ fn test_glb_omits_unused_texcoord0_and_welds_smooth_vertices_without_45deg_split
                         [fb.x as f32, fb.z as f32, (-fb.y) as f32]
                     };
                     uniq.insert((
-                        [
-                            (p[0] as f64 * 1e6).round() as i64,
-                            (p[1] as f64 * 1e6).round() as i64,
-                            (p[2] as f64 * 1e6).round() as i64,
-                        ],
+                        p.map(|x| if x == 0.0 { 0 } else { x.to_bits() }),
                         [
                             (n[0] as f64 * 1e4).round() as i64,
                             (n[1] as f64 * 1e4).round() as i64,

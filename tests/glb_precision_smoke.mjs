@@ -1,0 +1,155 @@
+// Scoped readback: physical mm/m staircase, not a general glTF validator.
+// Same CC0 reconstruction as obj_precision_smoke.mjs (not STEP import).
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+const command = process.argv[2] ? resolve(process.argv[2]) : process.execPath;
+const prefix = process.argv[2] ? [] : [join(root, 'bin/forma.mjs')];
+const xs = [10,20,30,40];
+const thin = [0,0.001,0.00101,0.0010101,0.00101011];
+const thick = [0,0.005,0.010,0.015,0.020];
+const m = Math.fround;
+const metric = (x) => m(x / 1000);
+const close = (a,b) => Math.abs(a-b) <= 1e-15;
+function source(unit,heights,scene,omit=false) {
+  const factor=unit==='mm'?1:0.001;
+  const f=x=>Number((x*factor).toPrecision(15)).toString();
+  const points=[[0,0]];
+  for (let i=0; i<xs.length; i++) {
+    if (omit && i===3) continue;
+    points.push([xs[i],heights[i]],[xs[i],heights[i+1]]);
+  }
+  points.push([60,heights[omit?3:4]],[60,40],[0,40]);
+  return 'units("'+unit+'")\npart = extrude2d(['+points.map(p=>'('+p.map(f).join(',')+')').join(',')+'],0,'+f(10)+')\n'
+    +(scene?'control = box('+[1,1,1].map(f).join(',')+',at=('+[100,100,100].map(f).join(',')+'))\n':'');
+}
+function obj(path,unit) {
+  const factor=unit==='mm'?0.001:1;
+  const ls=readFileSync(path,'utf8').split(/\r?\n/);
+  return {
+    points:ls.filter(l=>l.startsWith('v ')).map(l=>l.split(/\s+/).slice(1).map(x=>Number(x)*factor)),
+    faces:ls.filter(l=>l.startsWith('f ')).map(l=>l.slice(2)),
+  };
+}
+function equalObj(a,b) {
+  assert.deepEqual(a.faces,b.faces,'OBJ face connectivity differs');
+  assert.equal(a.points.length,b.points.length,'OBJ vertex count');
+  a.points.forEach((v,i)=>assert.ok(v.length===3 && v.every((x,j)=>Number.isFinite(x) && close(x,b.points[i][j])), 'OBJ physical coordinates differ'));
+}
+function triangles(path,scene) {
+  const b=readFileSync(path);
+  assert.ok(b.length>=28 && b.length<1024*1024 && b.toString('ascii',0,4)==='glTF');
+  assert.equal(b.readUInt32LE(4),2); assert.equal(b.readUInt32LE(8),b.length);
+  const jn=b.readUInt32LE(12), bn=b.readUInt32LE(20+jn);
+  assert.ok(jn%4===0 && bn%4===0 && b.toString('ascii',16,20)==='JSON' && b.readUInt32LE(24+jn)===0x004e4942 && 28+jn+bn===b.length);
+  const d=JSON.parse(b.toString('utf8',20,20+jn)), bin=b.subarray(28+jn);
+  assert.equal(d.asset.version,'2.0');
+  assert.ok(d.buffers.length===1 && !d.buffers[0].uri && !d.extensionsRequired?.length);
+  function read(i,pos) {
+    const a=d.accessors[i],v=d.bufferViews[a.bufferView],w=pos?12:({5123:2,5125:4})[a.componentType];
+    assert.ok(w && v.buffer===0 && !a.sparse && !a.normalized && !v.byteStride && !a.extensions && !v.extensions);
+    assert.ok(pos?a.componentType===5126 && a.type==='VEC3':a.type==='SCALAR');
+    const base=v.byteOffset??0,off=a.byteOffset??0;
+    assert.ok([base,off,a.count,v.byteLength].every(x=>Number.isSafeInteger(x)&&x>=0)&&a.count>0 && off+a.count*w<=v.byteLength && base+v.byteLength<=d.buffers[0].byteLength && d.buffers[0].byteLength<=bin.length);
+    return Array.from({length:a.count},(_,k)=>pos?[0,4,8].map(z=>bin.readFloatLE(base+off+k*w+z)):bin.readUIntLE(base+off+k*w,w));
+  }
+  // These fixtures have only root mesh nodes, no transformations/instancing.
+  const nodes=d.scenes[d.scene].nodes.map(i=>d.nodes[i]);
+  assert.equal(nodes.length,scene?2:1);
+  assert.ok(nodes.every(n=>!['matrix','translation','rotation','scale','children','extensions','skin','weights'].some(k=>k in n)));
+  const node=scene?nodes.find(n=>n.name==='part'):nodes[0];
+  if (scene) assert.ok(nodes.some(n=>n.name==='control'));
+  assert.ok(node);
+  const ts=[];
+  for(const p of d.meshes[node.mesh].primitives) {
+    assert.equal(p.mode??4,4);
+    assert.ok(!p.extensions && !p.targets);
+    const ps=read(p.attributes.POSITION,true), ix=read(p.indices,false);
+    assert.equal(ix.length%3,0);
+    assert.ok(ps.every(v=>v.every(Number.isFinite)) && ix.every(k=>k<ps.length));
+    for(let i=0;i<ix.length;i+=3) ts.push(ix.slice(i,i+3).map(k=>ps[k]));
+  }
+  return ts;
+}
+function checkRiser(ts,x,y0,y1) {
+  // Y-up GLB: original z => Y and original y => -Z.
+  const corners=[0,10].flatMap(z=>[y0,y1].map(y=>[metric(x),metric(z),metric(-y)]));
+  assert.equal(new Set(corners.map(p=>p.join(','))).size,4,'fixture not float32-distinguishable');
+  const faces=ts.filter(t=>t.every(p=>p[0]===metric(x)));
+  assert.equal(faces.length,2,'missing/extra riser triangles at x='+x);
+  const ids=faces.map(t=>t.map(p=>corners.findIndex(c=>c.every((v,i)=>v===p[i]))));
+  assert.ok(ids.every(t=>t.every(k=>k>=0)&&new Set(t).size===3),'wrong riser coordinates at x='+x);
+  assert.equal(new Set(ids.flat()).size,4,'incomplete riser corners at x='+x);
+  for(const [a,b,c] of faces) {
+    const nx=(b[1]-a[1])*(c[2]-a[2])-(b[2]-a[2])*(c[1]-a[1]);
+    assert.ok(nx>0,'wrong riser winding or zero area at x='+x);
+  }
+  // A valid diagonal joins opposite corners; sharing an outer edge is not a quad.
+  const shared=ids[0].filter(k=>ids[1].includes(k)).sort((a,b)=>a-b);
+  assert.ok(JSON.stringify(shared)==='[0,3]'||JSON.stringify(shared)==='[1,2]','wrong riser diagonal at x='+x);
+}
+function checkShell(ts) {
+  // Scope: this untransformed extrusion has 12 side quads and two 12-gon caps.
+  assert.equal(ts.length,44,'unexpected triangle count');
+  const edges=new Map();
+  for(const tri of ts) {
+    const keys=tri.map(p=>p.join(','));
+    assert.equal(new Set(keys).size,3,'coincident triangle coordinates');
+    for(let i=0;i<3;i++) {
+      const a=keys[i],b=keys[(i+1)%3],forward=a<b;
+      const edge=(forward?[a,b]:[b,a]).join('|');
+      const [count,orientation]=edges.get(edge)??[0,0];
+      edges.set(edge,[count+1,orientation+(forward?1:-1)]);
+    }
+  }
+  assert.equal(edges.size,66,'unexpected edge count');
+  assert.ok([...edges.values()].every(([n,o])=>n===2&&o===0),'open or inconsistently wound edge');
+}
+const work=mkdtempSync(join(tmpdir(),'forma-glb-precision-'));
+try {
+  let failed=0;
+  for(const scene of [false,true]) {
+    for(const [label,h,omit] of [['thin',thin,false],['thick',thick,false],['omitted',thin,true]]) {
+      const outputs={};
+      for(const unit of ['mm','m']) {
+        const input=source(unit,h,scene,omit);
+        const paths={};
+        for(const ext of ['obj','glb']) {
+          const out=join(work,`${scene?'scene':'single'}-${label}-${unit}.${ext}`);
+          const p=spawnSync(command,[...prefix,'eval','--strict',...(scene?['--scene']:[]),'--out',out],{input,cwd:root,encoding:'utf8',timeout:30000,maxBuffer:1024*1024});
+          assert.equal(p.error,undefined);assert.equal(p.status,0,p.stderr);
+          paths[ext]=out;
+        }
+        outputs[unit]={obj:obj(paths.obj,unit),ts:triangles(paths.glb,scene)};
+      }
+      equalObj(outputs.mm.obj,outputs.m.obj);
+      assert.equal(outputs.mm.obj.points.length,(omit?20:24)+(scene?8:0));
+      // A physically matching OBJ has every expected vertical face endpoint.
+      for(let i=0;i<(omit?3:4);i++) for(const z of [0,10]) for(const y of [h[i],h[i+1]]) {
+        const expected=[xs[i]/1000,y/1000,z/1000];
+        assert.ok(outputs.mm.obj.points.some(p=>p.every((v,j)=>close(v,expected[j]))),'OBJ lacks expected riser endpoint');
+      }
+      for (const unit of ['mm','m']) {
+        const ts=outputs[unit].ts;
+        const caseLabel=`${scene?'scene':'single'} ${unit} ${label}`;
+        if(omit) {
+          // Negative control isolates the fourth riser: first must survive.
+          checkRiser(ts,xs[0],h[0],h[1]);
+          assert.throws(()=>checkRiser(ts,xs[3],h[3],h[4]),/missing\/extra riser triangles/);
+          console.log('PASS rejected omitted riser:',caseLabel);
+          continue;
+        }
+        const misses=[];
+        xs.forEach((x,i)=>{try {checkRiser(ts,x,h[i],h[i+1]);}catch(e){misses.push(e.message)}});
+        if(misses.length) {failed++; console.log('FAIL',caseLabel,misses.join('; '));}
+        else { checkShell(ts); console.log('PASS all four risers and 66 paired edges:',caseLabel); }
+      }
+    }
+  }
+  assert.equal(failed,0,'GLB readback failures');
+} finally {rmSync(work,{recursive:true,force:true});}

@@ -78,6 +78,14 @@ The checked-in WASM was tested on Linux/Node 24 at source revision
 [`8c7624b`](https://github.com/Lyrapower/solida/tree/8c7624bbf79dc2fe604e8a61bea6a6175679f3b8);
 the smoke is a narrow assembly regression, not a general geometry certificate.
 
+**Fine-feature export check:** `node tests/glb_precision_smoke.mjs` reads the actual
+GLB triangle indices of the same physical four-step extrusion authored in mm
+and metres, in single-part and scene exports. Distinct float32 position values
+are no longer merged by an additional spatial weld bucket. The test includes
+a thick positive control and a missing-riser negative control. GLB remains a
+float32 preview format; this is not a guarantee of arbitrary tolerances,
+watertightness after export, or equivalence to the source CAD.
+
 ### Upstream npm — Zero-Install (Cross-Platform WASM)
 
 ```bash
