@@ -42,12 +42,15 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Install Binaryen (wasm-opt)
         run: sudo apt-get update && sudo apt-get install -y binaryen
+      - name: Read back checked-in WASM OBJ coordinates
+        run: node tests/obj_precision_smoke.mjs
       - name: Build WASM and run npm smoke tests
         run: npm run build:wasm && npm test
       - name: Read back native CLI scene GLB
         run: |
           cargo build --locked --release -p forma-cli
           node tests/scene_glb_smoke.mjs target/release/forma
+          node tests/obj_precision_smoke.mjs target/release/forma
 
   local-path-guard:
     name: Local path guard

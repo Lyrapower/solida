@@ -1031,11 +1031,13 @@ pub fn write_glb_with_unit(mesh: &PolyMesh, path: &Path, yup: bool, unit: Unit) 
     w.flush().map_err(|e| e.to_string())
 }
 
+// Use round-trip decimal coordinates: fixed six fractional places can collapse
+// distinct vertices while leaving face indices and reported topology unchanged.
 pub fn write_obj_bytes(mesh: &PolyMesh) -> Result<Vec<u8>, String> {
     let mut out = Vec::with_capacity(mesh.verts.len() * 32 + mesh.faces.len() * 20);
     writeln!(out, "# Exported by forma-core 0.4").map_err(|e| e.to_string())?;
     for v in &mesh.verts {
-        writeln!(out, "v {:.6} {:.6} {:.6}", v.x, v.y, v.z).map_err(|e| e.to_string())?;
+        writeln!(out, "v {} {} {}", v.x, v.y, v.z).map_err(|e| e.to_string())?;
     }
     for face in &mesh.faces {
         write!(out, "f").map_err(|e| e.to_string())?;
@@ -1071,7 +1073,7 @@ pub fn write_scene_obj_bytes(parts: &[(&str, &PolyMesh)]) -> Result<Vec<u8>, Str
         writeln!(out, "o {}", if clean_name.is_empty() { "part" } else { &clean_name })
             .map_err(|e| e.to_string())?;
         for v in &mesh.verts {
-            writeln!(out, "v {:.6} {:.6} {:.6}", v.x, v.y, v.z).map_err(|e| e.to_string())?;
+            writeln!(out, "v {} {} {}", v.x, v.y, v.z).map_err(|e| e.to_string())?;
         }
         for face in &mesh.faces {
             write!(out, "f").map_err(|e| e.to_string())?;
