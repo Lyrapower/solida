@@ -33,4 +33,6 @@ Chromium 158.0.8127.0 on ANGLE Vulkan SwiftShader measured 128 pixels for both s
 
 Nine mutations per grouped file exercise lost and repeated children, a cycle, missing rotation, wrong translation, blocked bore, reversed winding, collapsed rise and stretched rise. The browser separately rejects the blocked bore and absent foil in both runtimes, alongside the prior plate controls.
 
-A separate connected profile has 0.01 nm steps at two heights 100 mm apart. Its OBJ export produces 16 vertices. Both GLB routes must report incompatible scales and leave no file. This unsupported case is excluded from the success numerator and denominator. A single float32 origin cannot retain both transitions here. No automatic surface cuts or changes to acceptance thresholds are made.
+## Connected orthogonal profiles
+
+[The connected profile](GLB_CONNECTED.md) previously rejected by #16 now has a separate 12-case matrix. A slanted variant remains a required rejection. Neither set is included in the historical table above.

@@ -61,6 +61,8 @@ jobs:
         run: |
           npm ci --prefix tests/glb-browser --ignore-scripts --no-audit --no-fund
           TMPDIR="$(mktemp -d)" node tests/glb-browser/run.mjs "$RUNNER_TEMP/glb-pixels" target/release/forma
+          python3 tests/glb-browser/mac.py "$RUNNER_TEMP/glb-pixels" "$RUNNER_TEMP/mac-probe"
+          TMPDIR="$(mktemp -d)" node tests/glb-browser/mac-test.mjs "$RUNNER_TEMP/mac-probe/Solida-Mac.html" "$RUNNER_TEMP/offline-test.json"
 
   local-path-guard:
     name: Local path guard

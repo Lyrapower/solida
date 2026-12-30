@@ -6,7 +6,7 @@ The original [translated plate](GLB_TRANSLATION.md) is 60 mm wide. One input mes
 
 When a single local origin still leaves more than one part per million of edge-vector error, the writer examines vertex-connected components. It separates them only if independent origins lower the worst error. Face order within each island, corner UVs, material assignments and smoothing options survive. The scene path preserves the part transform and group and shares buffers across repeated references. It limits transform matching error to one part per million of the shortest nonzero candidate edge, while allowing identical parts to share geometry. A split mesh can now appear as multiple nodes. Scene names after the first island gain an __island_N suffix.
 
-The writer never cuts a shared edge to obtain separate origins. One connected surface can still exceed the existing 0.1% safety limit and return a precision error. The 1 ppm trigger is an optimization threshold. It does not guarantee 1 ppm accuracy for arbitrary shapes or distances between unconnected surfaces.
+For eligible orthogonal components, the [connected profile path](GLB_CONNECTED.md) uses an exactly shared cut. One connected surface can still exceed the existing 0.1% safety limit and return a precision error. The 1 ppm trigger is an optimization threshold. It does not guarantee 1 ppm accuracy for arbitrary shapes or distances between unconnected surfaces.
 
 ## Observed pixels
 
@@ -63,7 +63,7 @@ TMPDIR="$(mktemp -d)" node tests/glb-browser/run.mjs ./pixel-run target/release/
 
 Inspect report.json, the generated Forma inputs, GLBs and framebuffer PNGs. The paths named shift, collapse, stretch and flip are deliberate corruptions. The browser harness serves only a fixed set of local files and uses bundled headless Chromium for these generated fixtures. Do not use the test harness to open untrusted sites.
 
-**NOT YET ACCEPTED** — physical GPU drivers, WebGPU, arbitrary third-party viewers, animated or skinned assemblies, incompatible scales on one connected surface and recovering lost detail from previously flattened coordinates.
+**NOT YET ACCEPTED** — physical GPU drivers, WebGPU, arbitrary third-party viewers, animated or skinned assemblies, general connected surfaces outside the two-chart path and recovering lost detail from previously flattened coordinates.
 
 ### Optional system Chrome run
 

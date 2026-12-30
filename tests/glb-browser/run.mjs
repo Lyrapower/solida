@@ -10,6 +10,7 @@ const out=resolve(process.argv[2]);
 mkdirSync(out);
 const files=new Map();
 const runs=[];
+const connected=[];
 const probes=[], invalidFeatures=[];
 for(const [runtime,command,args] of [
   ['node',process.execPath,[join(here,'../../bin/forma.mjs')]],
@@ -19,6 +20,11 @@ for(const [runtime,command,args] of [
   const matrix=spawnSync('python3',[join(here,'../glb_matrix.py'),folder,command,...args],
     {encoding:'utf8',timeout:90000});
   assert.equal(matrix.status,0,matrix.stdout+matrix.stderr);
+  for(const name of ['connected-mm-1-single','connected-m-1-scene','crack','missing','scale','collapse','stretch']){
+    const file=runtime+'-'+name+'.glb';
+    files.set('/'+file,join(folder,name+'.glb'));
+    connected.push({name:file,url:'/'+file,negative:!name.startsWith('connected-')});
+  }
   for(const [mutation,feature] of [['blocked','bore'],['missing','foil']]){
     const file=runtime+'-'+mutation+'.glb';
     files.set('/'+file,join(folder,'mixed-mm.'+mutation+'.glb'));
@@ -100,7 +106,10 @@ for(const [url,path] of [['/three.js',join(three,'build/three.module.js')],
   ['/addons/utils/BufferGeometryUtils.js',join(three,'examples/jsm/utils/BufferGeometryUtils.js')],
   ['/relative.mjs',join(here,'../../lib/precision-view.mjs')],['/view.mjs',join(here,'view.mjs')]]) files.set(url,path);
 for(const [url,path] of [['/b.js','node_modules/babylonjs/babylon.js'],['/l.js','node_modules/babylonjs-loaders/babylon.glTF2FileLoader.min.js'],['/babylon.mjs','babylon.mjs']]) files.set(url,join(here,path));
+files.set('/lib/precision-view.mjs',join(here,'../../lib/precision-view.mjs'));
+files.set('/connected.mjs',join(here,'connected.mjs'));
 const server=createServer((req,res)=>{
+  if(req.url==='/connected') return res.end('<!doctype html><script src="/b.js"></script><script src="/l.js"></script><script type="importmap">{"imports":{"three":"/three.js","three/addons/":"/addons/"}}</script><script type="module" src="/connected.mjs"></script>');
   if(req.url==='/babylon') return res.end('<!doctype html><script src="/b.js"></script><script src="/l.js"></script><script type="module" src="/babylon.mjs"></script>');
   if(req.url==='/') return res.end('<!doctype html><script type="importmap">{"imports":{"three":"/three.js","three/addons/":"/addons/"}}</script><script type="module" src="/view.mjs"></script>');
   if(!files.has(req.url))return res.writeHead(404).end();
@@ -171,5 +180,12 @@ try{
     await assert.rejects(page.evaluate(f=>window.babylonRun(f,[1,101],false),file),/coverage:/);
     report.pixelRejections.push(file);
   }
+  await page.goto('http://127.0.0.1:'+server.address().port+'/connected');
+  await page.waitForFunction(()=>!!window.experiment,null,{timeout:12000});
+  report.connected=await page.evaluate(async inputs=>{
+    for(const input of inputs)input.url=new URL(input.url,location.href).href;
+    return window.experiment(inputs);
+  },connected);
+  console.log('Connected probes',report.connected.cases.length);
   writeFileSync(join(out,'report.json'),JSON.stringify(report,null,2));
 }finally{await browser?.close();server.close();}

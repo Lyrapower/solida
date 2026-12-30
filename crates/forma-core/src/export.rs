@@ -236,6 +236,8 @@ fn glb_frame(mesh: &PolyMesh, scale: f64) -> Result<(Vec3, f64), String> {
     Ok((Vec3::new(origin[0], origin[1], origin[2]), worst))
 }
 
+mod charts;
+
 fn checked_origin(mesh: &PolyMesh, scale: f64) -> Result<Vec3, String> {
     let (origin, error) = glb_frame(mesh, scale)?;
     if error > 1e-3 {
@@ -244,8 +246,8 @@ fn checked_origin(mesh: &PolyMesh, scale: f64) -> Result<Vec3, String> {
     Ok(origin)
 }
 
-// Split only at disconnected vertex sets. Cutting a shared face or edge
-// would independently round its two sides and could open a crack.
+// Separate disconnected vertex sets first. A connected component beyond
+// the safety limit must go through the checked seam path before packing.
 fn precision_parts(mesh: &PolyMesh, scale: f64) -> Result<(Vec3, Vec<std::sync::Arc<PolyMesh>>), String> {
     let (origin, error) = glb_frame(mesh, scale)?;
     if error <= 1e-6 {
@@ -297,11 +299,11 @@ fn precision_parts(mesh: &PolyMesh, scale: f64) -> Result<(Vec3, Vec<std::sync::
     for part in &parts {
         worst = worst.max(glb_frame(part, scale)?.1);
     }
-    if parts.len() < 2 || worst >= error {
+    if (parts.len() < 2 || worst >= error) && error <= 1e-3 {
         return Ok((checked_origin(mesh, scale)?, Vec::new()));
     }
     for part in &mut parts {
-        checked_origin(part, scale)?;
+
         // Compact material slots without multiplying the full palette by the island count.
         if !mesh.materials.is_empty() {
             let mut slots = HashMap::new();
@@ -756,6 +758,61 @@ pub fn write_scene_glb_bytes_with_options(
 }
 
 fn write_prepared_scene(
+    nodes: &[crate::instancing::SceneExportNode<'_>],
+    unit: Unit,
+    mut opts: crate::instancing::GlbSceneOptions,
+) -> Result<Vec<u8>, String> {
+    use crate::instancing::SceneExportNode;
+    let k = unit.meters_per_unit();
+    let mut replacements = std::collections::HashMap::new();
+    let mut checked = std::collections::HashSet::new();
+    for (i, node) in nodes.iter().enumerate() {
+        let ptr = std::sync::Arc::as_ptr(node.mesh);
+        if checked.contains(&ptr) {
+            continue;
+        }
+        if glb_frame(node.mesh, k)?.1 > 1e-3 {
+            if nodes.len() + replacements.len() >= 200_000 {
+                return Err("GLB precision: too many expanded scene nodes".into());
+            }
+            replacements.insert(
+                i,
+                (charts::split(node, k)?, format!("{}__chart_1", node.name)),
+            );
+        } else {
+            checked.insert(ptr);
+        }
+    }
+    if replacements.is_empty() {
+        return encode_scene(nodes, unit, opts);
+    }
+    // Geometric instancing must not refit an exact seam or bake its origin.
+    opts.deduplicate = false;
+    opts.gpu_instancing = false;
+    let mut expanded = Vec::new();
+    for (i, node) in nodes.iter().enumerate() {
+        if let Some((pair, name)) = replacements.get(&i) {
+            for ((mesh, trs), label) in pair.iter().zip([node.name, name.as_str()]) {
+                expanded.push(SceneExportNode {
+                    name: label,
+                    mesh,
+                    group: node.group,
+                    trs: *trs,
+                });
+            }
+        } else {
+            expanded.push(SceneExportNode {
+                name: node.name,
+                mesh: node.mesh,
+                group: node.group,
+                trs: node.trs,
+            });
+        }
+    }
+    encode_scene(&expanded, unit, opts)
+}
+
+fn encode_scene(
     nodes: &[crate::instancing::SceneExportNode<'_>],
     unit: Unit,
     opts: crate::instancing::GlbSceneOptions,
