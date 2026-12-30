@@ -46,6 +46,7 @@ jobs:
         run: |
           node tests/obj_precision_smoke.mjs
           node tests/glb_precision_smoke.mjs
+          python3 tests/glb_matrix.py "$RUNNER_TEMP/glb-checked" node bin/forma.mjs
       - name: Build WASM and run npm smoke tests
         run: npm run build:wasm && npm test
       - name: Read back native CLI scene GLB

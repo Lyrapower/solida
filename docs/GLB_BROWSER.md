@@ -80,3 +80,5 @@ The optional filter rejects known software renderer strings. An unfamiliar drive
 ### Translation sweep
 
 The Rust regression places a second copy at −110, −80, −55, +50, +75 and +120 mm relative to the first plate at +1 mm. A prior single-part path independently rounded each local copy, giving a 1.305 ppm final-rise error at −109 mm after world reconstruction. Both default paths now share one reference frame for copies that meet the feature-scale matching criterion. The sweep checks both rises to 1 ppm in both writer paths. Explicit scene export with deduplication disabled does not receive that reuse benefit.
+
+See the [mixed-scale acceptance matrix](GLB_ACCEPTANCE.md) for through-holes, foil thickness, hierarchical transforms and package comparisons.
