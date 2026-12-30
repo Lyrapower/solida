@@ -83,3 +83,44 @@ window.run=async (file,offsets,save)=>{
 };
 window.shots=[];
 window.info={three:T.REVISION,renderer:gl.getParameter(gl.getExtension('WEBGL_debug_renderer_info').UNMASKED_RENDERER_WEBGL)};
+
+// Inspect the actual void through the pipe and the foil's narrow side.
+// A black frame cannot pass the bore test: both rims must be visible.
+window.inspectFeature=async (file,feature,nested,reference)=>{
+  const {scene}=await loader.loadAsync('/'+file);
+  const meshes=[];
+  scene.traverse(o=>{if(o.isMesh){meshes.push(o);o.material=material;}});
+  const bore=feature==='bore';
+  const focus=bore?new T.Vector3(.1,0,.1):new T.Vector3(-.1,.1,0);
+  if(nested)focus.set(-2*(focus.x+.01),focus.y+.004,-.5*(focus.z+.003));
+  const w=bore?(nested?8e-6:4e-6):.001;
+  const h=bore?(nested?2e-6:4e-6):2e-6;
+  const camera=new T.OrthographicCamera(-w,w,h,-h,.001,.03);
+  camera.position.copy(focus).add(bore?new T.Vector3(0,.015,0):new T.Vector3(.015,0,0));
+  if(bore)camera.up.set(0,0,-1);
+  camera.lookAt(focus);
+  const relative=relativeView(scene,camera,focus);
+  function span(root,eye){
+    renderer.render(root,eye);
+    const pixels=new Uint8Array(256*256*4);
+    gl.readPixels(0,0,256,256,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+    check(gl.getError()===gl.NO_ERROR&&!gl.isContextLost(),'WebGL failure');
+    const hit=[];
+    for(let i=0;i<256;i++){
+      const v=pixels[4*(bore?128*256+i:i*256+128)];
+      if(bore?v<32:v>224)hit.push(i);
+    }
+    return {pixels:hit.length,first:hit[0],last:hit.at(-1)};
+  }
+  const stock=span(scene,camera);
+  const local=span(relative.scene,relative.camera);
+  const png=renderer.domElement.toDataURL();
+  meshes.forEach(o=>o.geometry.dispose());
+  if(!reference){
+    for(const r of [stock,local])check(Math.abs(r.pixels-128)<=1 &&
+      Math.abs(r.first-64)<=1 && Math.abs(r.last-191)<=1 && r.last-r.first+1===r.pixels,
+      JSON.stringify({file,feature,stock,local}));
+  }
+  return {file,feature,stock,local,focus:focus.toArray(),eye:camera.position.toArray(),
+    ortho:[-w,w,-h,h,.001,.03],viewport:[256,256],png};
+};

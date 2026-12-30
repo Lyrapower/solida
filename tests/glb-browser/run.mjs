@@ -10,10 +10,30 @@ const out=resolve(process.argv[2]);
 mkdirSync(out);
 const files=new Map();
 const runs=[];
+const probes=[], invalidFeatures=[];
 for(const [runtime,command,args] of [
   ['node',process.execPath,[join(here,'../../bin/forma.mjs')]],
   ['native',resolve(process.argv[3]),[]],
 ]){
+  const folder=join(out,runtime+'-matrix');
+  const matrix=spawnSync('python3',[join(here,'../glb_matrix.py'),folder,command,...args],
+    {encoding:'utf8',timeout:90000});
+  assert.equal(matrix.status,0,matrix.stdout+matrix.stderr);
+  for(const [mutation,feature] of [['blocked','bore'],['missing','foil']]){
+    const file=runtime+'-'+mutation+'.glb';
+    files.set('/'+file,join(folder,'mixed-mm.'+mutation+'.glb'));
+    invalidFeatures.push([file,feature,true,false]);
+  }
+  for(const unit of ['mm','m'])for(const suffix of ['','.nested']){
+    const file=runtime+'-mixed-'+unit+suffix+'.glb';
+    files.set('/'+file,join(folder,'mixed-'+unit+suffix+'.glb'));
+    for(const feature of ['bore','foil'])probes.push([file,feature,!!suffix,false]);
+  }
+  for(const feature of ['bore','foil']){
+    const file=runtime+'-'+feature+'.glb';
+    files.set('/'+file,join(folder,feature+'-mm.glb'));
+    probes.push([file,feature,false,false]);
+  }
   for(const scene of [false,true]) for(const units of ['mm','m']){
     const offsets=[1,101];
     const u=x=>Number((x*(units==='mm'?1:0.001)).toPrecision(15));
@@ -31,6 +51,12 @@ for(const [runtime,command,args] of [
     files.set('/'+file,path);
     runs.push({file,offsets});
   }
+}
+// Optional comparison with separately audited package outputs.
+if(process.argv[4])for(const feature of ['bore','foil']){
+  const file='reference-'+feature+'.glb';
+  files.set('/'+file,resolve(process.argv[4],feature+'-mm.glb'));
+  probes.push([file,feature,false,true]);
 }
 // Mutate actual GLB bytes without using the loader or exporter.
 const controls=[];
@@ -113,6 +139,18 @@ try{
     await assert.rejects(page.evaluate(f=>window.run(f,[1,101],false),file),/geometry:/);
     report.rejected.push(file);
   }
+  report.features=[];
+  for(const args of probes){
+    const {png,...measurement}=await page.evaluate(a=>window.inspectFeature(...a),args);
+    report.features.push(measurement);
+    writeFileSync(join(out,measurement.file+'-'+measurement.feature+'.png'),Buffer.from(png.split(',')[1],'base64'));
+  }
+  report.featureRejections=[];
+  for(const args of invalidFeatures){
+    await assert.rejects(page.evaluate(a=>window.inspectFeature(...a),args),/"pixels":/);
+    report.featureRejections.push(args[0]);
+  }
+  console.log('Feature probes',report.features.length);
   const shots=await page.evaluate(()=>window.shots);
   assert.equal(shots.length,6);
   shots.forEach((s,i)=>writeFileSync(join(out,['near','far'][Math.floor(i/3)]+'-'+['stock','absolute','relative'][i%3]+'.png'),Buffer.from(s.split(',')[1],'base64')));
