@@ -2,7 +2,7 @@
 // Same CC0 reconstruction as obj_precision_smoke.mjs (not STEP import).
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, writeFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +16,7 @@ const thick = [0,0.005,0.010,0.015,0.020];
 const m = Math.fround;
 const metric = (x) => m(x / 1000);
 const close = (a,b) => Math.abs(a-b) <= 1e-15;
-function source(unit,heights,scene,omit=false) {
+function source(unit,heights,scene,omit=false,offset=0) {
   const factor=unit==='mm'?1:0.001;
   const f=x=>Number((x*factor).toPrecision(15)).toString();
   const points=[[0,0]];
@@ -25,7 +25,7 @@ function source(unit,heights,scene,omit=false) {
     points.push([xs[i],heights[i]],[xs[i],heights[i+1]]);
   }
   points.push([60,heights[omit?3:4]],[60,40],[0,40]);
-  return 'units("'+unit+'")\npart = extrude2d(['+points.map(p=>'('+p.map(f).join(',')+')').join(',')+'],0,'+f(10)+')\n'
+  return 'units("'+unit+'")\npart = extrude2d(['+points.map(p=>'('+[p[0],p[1]+offset].map(f).join(',')+')').join(',')+'],0,'+f(10)+')\n'
     +(scene?'control = box('+[1,1,1].map(f).join(',')+',at=('+[100,100,100].map(f).join(',')+'))\n':'');
 }
 function obj(path,unit) {
@@ -110,7 +110,9 @@ function checkShell(ts) {
   assert.equal(edges.size,66,'unexpected edge count');
   assert.ok([...edges.values()].every(([n,o])=>n===2&&o===0),'open or inconsistently wound edge');
 }
-const work=mkdtempSync(join(tmpdir(),'forma-glb-precision-'));
+const keep=process.env.SOLIDA_PRECISION_OUT;
+if(keep) mkdirSync(keep);
+const work=keep || mkdtempSync(join(tmpdir(),'forma-glb-precision-'));
 try {
   let failed=0;
   for(const scene of [false,true]) {
@@ -152,4 +154,50 @@ try {
     }
   }
   assert.equal(failed,0,'GLB readback failures');
-} finally {rmSync(work,{recursive:true,force:true});}
+  const rows=[];
+  for(const offset of [0,0.125,0.5,1,-1,10]) for(const scene of [false,true]) {
+    const refs=[];
+    for(const unit of ['mm','m']) {
+      const input=source(unit,thin,scene,false,offset);
+      const name=[offset,scene?'scene':'single',unit].join('_');
+      const stem=join(work,name);
+      writeFileSync(stem+'.forma',input);
+      for(const ext of ['obj','glb']) {
+        const p=spawnSync(command,[...prefix,'eval','--strict',...(scene?['--scene']:[]),'--out',stem+'.'+ext],{input,cwd:root,encoding:'utf8',timeout:30000});
+        assert.equal(p.error,undefined);
+        assert.equal(p.status,0,p.stderr);
+      }
+      const ref=obj(stem+'.obj',unit);
+      refs.push(ref);
+      const h=thin.map(y=>y+offset);
+      for(const z of [0,10]) for(const y of h.slice(3)) {
+        assert.ok(ref.points.some(p=>p.every((v,j)=>close(v,[0.04,y/1000,z/1000][j]))),'missing OBJ endpoint');
+      }
+      const ts=triangles(stem+'.glb',scene);
+      const faces=ts.filter(t=>t.every(p=>p[0]===metric(40)));
+      const levels=[...new Set(ts.flat().filter(p=>p[0]===metric(40)).map(p=>-p[2]))].sort((a,b)=>a-b);
+      const repeated=ts.filter(t=>new Set(t.map(p=>p.join(','))).size<3).length;
+      const predicted=[...new Set(h.slice(3).map(metric))];
+      const row={name,levels,predicted,repeated,faces:faces.length,triangles:ts.length,widthNm:(levels.at(-1)-levels[0])*1e9};
+      rows.push(row);
+      assert.deepEqual(levels,predicted,name);
+      assert.equal(repeated,0);
+      let lost=0;
+      for(const [i,x] of xs.entries()) {
+        if(metric(h[i])===metric(h[i+1])) {
+          lost++;
+          assert.equal(ts.filter(t=>t.every(p=>p[0]===metric(x))).length,0);
+          for(const z of [0,10]) assert.ok(ts.flat().some(p=>
+            p[0]===metric(x) && p[1]===metric(z) && -p[2]===metric(h[i])));
+        } else checkRiser(ts,x,h[i],h[i+1]);
+      }
+      assert.equal(ts.length,44-4*lost);
+      if(lost) assert.throws(()=>checkShell(ts),/unexpected triangle count/);
+      else checkShell(ts);
+      row.lostRisers=lost;
+      console.log(JSON.stringify(row));
+    }
+    equalObj(...refs);
+  }
+  writeFileSync(join(work,'summary.json'),JSON.stringify(rows,null,2)+'\n');
+} finally {if(!keep) rmSync(work,{recursive:true,force:true});}
