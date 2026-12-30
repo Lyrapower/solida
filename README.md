@@ -78,13 +78,13 @@ The checked-in WASM was tested on Linux/Node 24 at source revision
 [`8c7624b`](https://github.com/Lyrapower/solida/tree/8c7624bbf79dc2fe604e8a61bea6a6175679f3b8);
 the smoke is a narrow assembly regression, not a general geometry certificate.
 
-**Fine-feature export check:** `node tests/glb_precision_smoke.mjs` reads the actual
-GLB triangle indices of the same physical four-step extrusion authored in mm
-and metres, in single-part and scene exports. Distinct float32 position values
-are no longer merged by an additional spatial weld bucket. The test includes
-a thick positive control and a missing-riser negative control. GLB remains a
-float32 preview format; this is not a guarantee of arbitrary tolerances,
-watertightness after export, or equivalence to the source CAD.
+**[Fine-feature GLB readback](docs/GLB_TRANSLATION.md)** — Move the staircase
+1 mm and its 0.01 nm rise used to disappear. The exporter now stores local
+float32 positions and restores the offset through the node transform.
+Run `node tests/glb_precision_smoke.mjs` for world coordinates, dimensions,
+signed volume, topology and reload checks. The 48-case Rust and Node study
+covers six offsets, two units and both single-part and scene outputs.
+Viewers that flatten world positions to float32 can still lose fine detail.
 
 ### Upstream npm — Zero-Install (Cross-Platform WASM)
 

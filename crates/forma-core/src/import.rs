@@ -409,7 +409,9 @@ pub fn read_glb_bytes_with_opts(bytes: &[u8], yup_override: Option<bool>) -> Res
     }
 
     let mut out = PolyMesh::new();
-    let mut weld: HashMap<(i64, i64, i64), usize> = HashMap::new();
+    // GLB positions already have a defined binary representation. The
+    // OBJ/STL tolerance grid would erase sub-grid steps after applying TRS.
+    let mut weld: HashMap<[u64; 3], usize> = HashMap::new();
     let mut mat_map: HashMap<usize, u16> = HashMap::new();
 
     for (mesh_idx, world_m) in mesh_instances {
@@ -464,7 +466,11 @@ pub fn read_glb_bytes_with_opts(bytes: &[u8], yup_override: Option<bool>) -> Res
                 } else {
                     wp_raw
                 };
-                let vi = *weld.entry(weld_key(wp)).or_insert_with(|| out.add_vert(wp));
+                if !wp.is_finite() {
+                    return Err("GLB contains non-finite world coordinate".into());
+                }
+                let key = wp.to_array().map(|x| if x == 0.0 { 0 } else { x.to_bits() });
+                let vi = *weld.entry(key).or_insert_with(|| out.add_vert(wp));
                 local_v.push(vi);
             }
 

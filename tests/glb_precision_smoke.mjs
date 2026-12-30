@@ -1,5 +1,6 @@
 // Scoped readback: physical mm/m staircase, not a general glTF validator.
 // Same CC0 reconstruction as obj_precision_smoke.mjs (not STEP import).
+import { loadForma } from '../lib/index.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -58,13 +59,15 @@ function triangles(path,scene) {
     assert.ok([base,off,a.count,v.byteLength].every(x=>Number.isSafeInteger(x)&&x>=0)&&a.count>0 && off+a.count*w<=v.byteLength && base+v.byteLength<=d.buffers[0].byteLength && d.buffers[0].byteLength<=bin.length);
     return Array.from({length:a.count},(_,k)=>pos?[0,4,8].map(z=>bin.readFloatLE(base+off+k*w+z)):bin.readUIntLE(base+off+k*w,w));
   }
-  // These fixtures have only root mesh nodes, no transformations/instancing.
+  // These fixtures have only root mesh nodes, translations only.
   const nodes=d.scenes[d.scene].nodes.map(i=>d.nodes[i]);
   assert.equal(nodes.length,scene?2:1);
-  assert.ok(nodes.every(n=>!['matrix','translation','rotation','scale','children','extensions','skin','weights'].some(k=>k in n)));
+  assert.ok(nodes.every(n=>!['matrix','rotation','scale','children','extensions','skin','weights'].some(k=>k in n)));
   const node=scene?nodes.find(n=>n.name==='part'):nodes[0];
   if (scene) assert.ok(nodes.some(n=>n.name==='control'));
   assert.ok(node);
+  const shift=node.translation??[0,0,0];
+  assert.ok(Array.isArray(shift)&&shift.length===3&&shift.every(Number.isFinite));
   const ts=[];
   for(const p of d.meshes[node.mesh].primitives) {
     assert.equal(p.mode??4,4);
@@ -72,23 +75,26 @@ function triangles(path,scene) {
     const ps=read(p.attributes.POSITION,true), ix=read(p.indices,false);
     assert.equal(ix.length%3,0);
     assert.ok(ps.every(v=>v.every(Number.isFinite)) && ix.every(k=>k<ps.length));
-    for(let i=0;i<ix.length;i+=3) ts.push(ix.slice(i,i+3).map(k=>ps[k]));
+    for(let i=0;i<ix.length;i+=3) ts.push(ix.slice(i,i+3).map(k=>ps[k].map((v,j)=>v+shift[j])));
   }
   return ts;
 }
 function checkRiser(ts,x,y0,y1) {
   // Y-up GLB: original z => Y and original y => -Z.
-  const corners=[0,10].flatMap(z=>[y0,y1].map(y=>[metric(x),metric(z),metric(-y)]));
+  const corners=[0,10].flatMap(z=>[y0,y1].map(y=>[metric(x),metric(z),-y/1000]));
   assert.equal(new Set(corners.map(p=>p.join(','))).size,4,'fixture not float32-distinguishable');
   const faces=ts.filter(t=>t.every(p=>p[0]===metric(x)));
   assert.equal(faces.length,2,'missing/extra riser triangles at x='+x);
-  const ids=faces.map(t=>t.map(p=>corners.findIndex(c=>c.every((v,i)=>v===p[i]))));
+  const ids=faces.map(t=>t.map(p=>corners.findIndex(c=>c.every((v,i)=>i===2?Math.abs(v-p[i])<=Math.min(Math.abs(y1-y0)*1e-9, 2e-12):v===p[i]))));
   assert.ok(ids.every(t=>t.every(k=>k>=0)&&new Set(t).size===3),'wrong riser coordinates at x='+x);
   assert.equal(new Set(ids.flat()).size,4,'incomplete riser corners at x='+x);
   for(const [a,b,c] of faces) {
     const nx=(b[1]-a[1])*(c[2]-a[2])-(b[2]-a[2])*(c[1]-a[1]);
     assert.ok(nx>0,'wrong riser winding or zero area at x='+x);
   }
+  const zs=faces.flat().map(p=>p[2]);
+  const height=Math.max(...zs)-Math.min(...zs);
+  assert.ok(Math.abs(height/((y1-y0)/1000)-1)<=1e-6,'height distortion at x='+x);
   // A valid diagonal joins opposite corners; sharing an outer edge is not a quad.
   const shared=ids[0].filter(k=>ids[1].includes(k)).sort((a,b)=>a-b);
   assert.ok(JSON.stringify(shared)==='[0,3]'||JSON.stringify(shared)==='[1,2]','wrong riser diagonal at x='+x);
@@ -96,10 +102,14 @@ function checkRiser(ts,x,y0,y1) {
 function checkShell(ts) {
   // Scope: this untransformed extrusion has 12 side quads and two 12-gon caps.
   assert.equal(ts.length,44,'unexpected triangle count');
+  assert.equal(new Set(ts.flat().map(p=>p.join(','))).size,24,'vertex count');
   const edges=new Map();
   for(const tri of ts) {
     const keys=tri.map(p=>p.join(','));
     assert.equal(new Set(keys).size,3,'coincident triangle coordinates');
+    const [a,b,c]=tri;
+    const u=b.map((x,j)=>x-a[j]), v=c.map((x,j)=>x-a[j]);
+    assert.ok(u.some((x,j)=>x*v[(j+1)%3]!==v[j]*u[(j+1)%3]),'zero area');
     for(let i=0;i<3;i++) {
       const a=keys[i],b=keys[(i+1)%3],forward=a<b;
       const edge=(forward?[a,b]:[b,a]).join('|');
@@ -154,6 +164,7 @@ try {
     }
   }
   assert.equal(failed,0,'GLB readback failures');
+  const engine=process.argv[2]?null:await loadForma();
   const rows=[];
   for(const offset of [0,0.125,0.5,1,-1,10]) for(const scene of [false,true]) {
     const refs=[];
@@ -174,27 +185,57 @@ try {
         assert.ok(ref.points.some(p=>p.every((v,j)=>close(v,[0.04,y/1000,z/1000][j]))),'missing OBJ endpoint');
       }
       const ts=triangles(stem+'.glb',scene);
+      if(engine && !scene) {
+        const session=engine.createSession();
+        try {
+          session.insertAsset('steps.glb',readFileSync(stem+'.glb'));
+          session.eval('units("'+unit+'")\npart=load("steps.glb")',{strict:true});
+          const second=stem+'.roundtrip.glb';
+          writeFileSync(second,session.exportBytes('glb'));
+          const again=triangles(second,false);
+          checkShell(again);
+          for(const [i,x] of xs.entries()) checkRiser(again,x,h[i],h[i+1]);
+        } finally {session.free();}
+      }
       const faces=ts.filter(t=>t.every(p=>p[0]===metric(40)));
       const levels=[...new Set(ts.flat().filter(p=>p[0]===metric(40)).map(p=>-p[2]))].sort((a,b)=>a-b);
       const repeated=ts.filter(t=>new Set(t.map(p=>p.join(','))).size<3).length;
-      const predicted=[...new Set(h.slice(3).map(metric))];
-      const row={name,levels,predicted,repeated,faces:faces.length,triangles:ts.length,widthNm:(levels.at(-1)-levels[0])*1e9};
+      const absoluteFloat32Levels=[...new Set(h.slice(3).map(metric))];
+      const row={name,levels,absoluteFloat32Levels,repeated,faces:faces.length,triangles:ts.length,widthNm:(levels.at(-1)-levels[0])*1e9};
       rows.push(row);
-      assert.deepEqual(levels,predicted,name);
-      assert.equal(repeated,0);
-      let lost=0;
-      for(const [i,x] of xs.entries()) {
-        if(metric(h[i])===metric(h[i+1])) {
-          lost++;
-          assert.equal(ts.filter(t=>t.every(p=>p[0]===metric(x))).length,0);
-          for(const z of [0,10]) assert.ok(ts.flat().some(p=>
-            p[0]===metric(x) && p[1]===metric(z) && -p[2]===metric(h[i])));
-        } else checkRiser(ts,x,h[i],h[i+1]);
+      checkShell(ts);
+      for(const [i,x] of xs.entries()) checkRiser(ts,x,h[i],h[i+1]);
+      // Match all 24 world-space positions bijectively against the OBJ.
+      // Budget float32 roundoff relative to physical feature coordinates.
+      const actual=[...new Map(ts.flat().map(p=>[p.join(','),p])).values()];
+      for(const [x,y,z] of ref.points.filter(p=>p[0]<0.08)) {
+        const tol=[4e-9,1e-9,Math.abs(y-h[3]/1000)*1e-7+1e-17];
+        const k=actual.findIndex(p=>[x,z,-y].every((v,j)=>Math.abs(v-p[j])<=tol[j]));
+        assert.notEqual(k,-1,'world coordinate mismatch '+name+' '+[x,y,z]);
+        actual.splice(k,1);
       }
-      assert.equal(ts.length,44-4*lost);
-      if(lost) assert.throws(()=>checkShell(ts),/unexpected triangle count/);
-      else checkShell(ts);
-      row.lostRisers=lost;
+      assert.equal(actual.length,0);
+      assert.ok(Math.abs(row.widthNm/0.01-1)<=1e-6,'nominal height');
+      const area=40*60-h.reduce((sum,y,i)=>sum+(y-offset)*(i===4?20:10),0);
+      const volume=ts.reduce((sum,[a,b,c])=>sum+a.reduce((v,x,i)=>
+        v+x*(b[(i+1)%3]*c[(i+2)%3]-b[(i+2)%3]*c[(i+1)%3]),0)/6,0);
+      assert.ok(Math.abs(volume/(area*10*1e-9)-1)<5e-7,'world volume or winding');
+      row.volumeM3=volume;
+      row.lostRisers=0;
+      row.errorPpm=(row.widthNm/0.01-1)*1e6;
+      if(offset===1 && !scene && unit==='mm') {
+        const alter=f=>ts.map(t=>t.map(p=>f([...p])));
+        assert.throws(()=>checkShell(ts.slice(1)));
+        assert.throws(()=>checkShell([...ts.slice(1),ts[1]]));
+        const flip=structuredClone(ts);
+        flip[0].reverse();
+        assert.throws(()=>checkShell(flip));
+        for(const change of [p=>[p[0],p[1],p[2]+0.001],
+          p=>p[0]===metric(40)&&-p[2]===levels[1]?[p[0],p[1],-levels[0]]:p,
+          p=>p[0]===metric(40)&&-p[2]===levels[1]?[p[0],p[1],p[2]-1e-13]:p]) {
+          assert.throws(()=>checkRiser(alter(change),40,h[3],h[4]));
+        }
+      }
       console.log(JSON.stringify(row));
     }
     equalObj(...refs);
