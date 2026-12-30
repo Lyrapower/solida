@@ -130,10 +130,10 @@ impl Trs {
     /// Compose `self * inner` (applying `inner` first, then `self`).
     /// Returns `None` if the composition introduces shear (e.g. rotated non-uniform scale).
     pub fn compose(&self, inner: &Trs) -> Option<Trs> {
-        if self.is_identity() {
+        if *self == Self::IDENTITY {
             return Some(*inner);
         }
-        if inner.is_identity() {
+        if *inner == Self::IDENTITY {
             return Some(*self);
         }
         let l_a = self.linear_mat3();
@@ -166,7 +166,7 @@ impl Trs {
             -self.translation[1] * unit_scale,
         ];
         let s = [self.scale[0], self.scale[2], self.scale[1]];
-        let q = if self.has_rotation() {
+        let q = if self.rotation != Self::IDENTITY.rotation {
             // Exact C * R * C^T for C = [[1,0,0],[0,0,1],[0,-1,0]]:
             // Row/col remap: 0->0, 1->+2, 2->-1
             let r = self.rotation_mat3();
@@ -222,7 +222,7 @@ impl Trs {
     /// Return a transformed copy of `mesh` with this TRS baked into vertex positions
     /// (used by software studio PNG rendering and SVG blueprints).
     pub fn transform_mesh(&self, mesh: &PolyMesh) -> PolyMesh {
-        if self.is_identity() {
+        if *self == Self::IDENTITY {
             return mesh.clone();
         }
         let mut out = mesh.clone();
@@ -521,7 +521,18 @@ fn solve_trs_between(
         .max(1e-6);
     let cand_diag = cand.aabb().size().len().max(1e-6);
     let tol = 1e-4 * diag.max(cand_diag);
-    let tol_sq = tol * tol;
+    // A whole-mesh tolerance alone can treat a different micro-step as
+    // an exact copy. Bound the residual by one ppm of the shortest actual
+    // candidate edge in the output frame, for both translation and TRS.
+    let mut tol_sq = tol * tol;
+    for face in &cand.faces {
+        for (&i, &j) in face.verts.iter().zip(face.verts.iter().cycle().skip(1)) {
+            let length_sq = (cand.verts[i] - cand.verts[j]).len_sq();
+            if length_sq > 0.0 {
+                tol_sq = tol_sq.min(length_sq * 1e-12);
+            }
+        }
+    }
 
     // Fast path 1 & 2: pure translation (including identity)
     let dt = cand.verts[0] - proto.verts[0];

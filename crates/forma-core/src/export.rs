@@ -180,7 +180,7 @@ struct PackedGlbPrim {
 // Measure edge-vector error in model space before welding. For each axis
 // try anchoring the shortest affected edge, keeping zero when already safe.
 // A bounding-box centre would leave a tiny step far from the origin.
-fn glb_origin(mesh: &PolyMesh, scale: f64) -> Result<Vec3, String> {
+fn glb_frame(mesh: &PolyMesh, scale: f64) -> Result<(Vec3, f64), String> {
     let mut origin = [0.0; 3];
     let mut shortest = [f64::INFINITY; 3];
     let edges = || mesh.faces.iter().flat_map(|f| {
@@ -215,7 +215,7 @@ fn glb_origin(mesh: &PolyMesh, scale: f64) -> Result<Vec3, String> {
             }
         }
     }
-    if origin != [0.0; 3] {
+    if absolute.iter().any(|&e| e > TARGET) {
         for (a, b) in edges() {
             let size = span(a, b);
             if size > 0.0 {
@@ -229,14 +229,93 @@ fn glb_origin(mesh: &PolyMesh, scale: f64) -> Result<Vec3, String> {
             if local[axis] >= absolute[axis] {
                 origin[axis] = 0.0;
             }
-            // Ordinary curved tessellations can need several ppm. Refuse
-            // substantial unresolved distortion rather than deleting faces.
-            if local[axis].min(absolute[axis]) > 1e-3 {
-                return Err("GLB precision: incompatible edge scales within one mesh; split into separate parts or use OBJ".into());
+            absolute[axis] = absolute[axis].min(local[axis]);
+        }
+    }
+    let worst = absolute.into_iter().fold(0.0_f64, f64::max);
+    Ok((Vec3::new(origin[0], origin[1], origin[2]), worst))
+}
+
+fn checked_origin(mesh: &PolyMesh, scale: f64) -> Result<Vec3, String> {
+    let (origin, error) = glb_frame(mesh, scale)?;
+    if error > 1e-3 {
+        return Err("GLB precision: incompatible scales on one connected surface; use OBJ".into());
+    }
+    Ok(origin)
+}
+
+// Split only at disconnected vertex sets. Cutting a shared face or edge
+// would independently round its two sides and could open a crack.
+fn precision_parts(mesh: &PolyMesh, scale: f64) -> Result<(Vec3, Vec<std::sync::Arc<PolyMesh>>), String> {
+    let (origin, error) = glb_frame(mesh, scale)?;
+    if error <= 1e-6 {
+        return Ok((origin, Vec::new()));
+    }
+    use std::collections::HashMap;
+    let mut parent: Vec<_> = (0..mesh.verts.len()).collect();
+    fn root(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    for f in &mesh.faces {
+        for pair in f.verts.windows(2) {
+            let a = root(&mut parent, pair[0]);
+            let b = root(&mut parent, pair[1]);
+            parent[b] = a;
+        }
+    }
+    let mut groups = HashMap::new();
+    let mut parts = Vec::new();
+    let mut indices = vec![usize::MAX; mesh.verts.len()];
+    for f in &mesh.faces {
+        let Some(&first) = f.verts.first() else { continue };
+        let key = root(&mut parent, first);
+        let idx = *groups.entry(key).or_insert_with(|| {
+            let mut part = PolyMesh::new();
+            part.smooth_angle_deg = mesh.smooth_angle_deg;
+            part.weighted_normals = mesh.weighted_normals;
+            parts.push(part);
+            parts.len() - 1
+        });
+        let part = &mut parts[idx];
+        let mut face = f.clone();
+        for vi in &mut face.verts {
+            let mapped = &mut indices[*vi];
+            if *mapped == usize::MAX {
+                *mapped = part.add_vert(mesh.verts[*vi]);
+            }
+            *vi = *mapped;
+        }
+        part.faces.push(face);
+    }
+    // Ordinary tessellations can need a few ppm even with their best
+    // origin. Avoid changing the node layout when splitting would not help.
+    let mut worst = 0.0_f64;
+    for part in &parts {
+        worst = worst.max(glb_frame(part, scale)?.1);
+    }
+    if parts.len() < 2 || worst >= error {
+        return Ok((checked_origin(mesh, scale)?, Vec::new()));
+    }
+    for part in &mut parts {
+        checked_origin(part, scale)?;
+        // Compact material slots without multiplying the full palette by the island count.
+        if !mesh.materials.is_empty() {
+            let mut slots = HashMap::new();
+            for face in &mut part.faces {
+                let old = usize::from(face.mat_id).min(mesh.materials.len()-1);
+                face.mat_id = *slots.entry(old).or_insert_with(|| {
+                    let slot = part.materials.len() as u16;
+                    part.materials.push(mesh.materials[old].clone());
+                    slot
+                });
             }
         }
     }
-    Ok(Vec3::new(origin[0], origin[1], origin[2]))
+    Ok((origin, parts.into_iter().map(std::sync::Arc::new).collect()))
 }
 
 /// Build per-material-group compacted, unconditionally welded triangle primitives with
@@ -398,7 +477,17 @@ pub fn write_glb_bytes(mesh: &PolyMesh, yup: bool) -> Result<Vec<u8>, String> {
 pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Result<Vec<u8>, String> {
     let has_mats = !mesh.materials.is_empty();
     let k = unit.meters_per_unit();
-    let origin = glb_origin(mesh, k)?;
+    let (origin, parts) = precision_parts(mesh, k)?;
+    if !parts.is_empty() {
+        use crate::instancing::{GlbSceneOptions, SceneExportNode, Trs};
+        let names: Vec<_> = (0..parts.len()).map(|i| format!("forma_mesh__island_{i}")).collect();
+        let nodes: Vec<_> = parts.iter().zip(&names).map(|(part, name)| SceneExportNode {
+            name, mesh: part, group: None, trs: Trs::IDENTITY,
+        }).collect();
+        return write_prepared_scene(&nodes, unit, GlbSceneOptions {
+            yup, deduplicate: true, ..Default::default()
+        });
+    }
     let t = crate::instancing::Trs::from_translation(origin).to_gltf_space(yup, k);
     let offset = if t.translation == [0.0; 3] {
         String::new()
@@ -629,6 +718,48 @@ pub fn write_scene_glb_bytes_with_options(
     unit: Unit,
     opts: crate::instancing::GlbSceneOptions,
 ) -> Result<Vec<u8>, String> {
+    use crate::instancing::SceneExportNode;
+    use std::collections::HashMap;
+    // Split each shared prototype once. Instance recovery checks feature scale.
+    let mut cache = HashMap::new();
+    let mut split_required = false;
+    for node in nodes {
+        let key = std::sync::Arc::as_ptr(node.mesh);
+        if let std::collections::hash_map::Entry::Vacant(entry) = cache.entry(key) {
+            let (_, mut pieces) = precision_parts(node.mesh, unit.meters_per_unit())?;
+            split_required |= !pieces.is_empty();
+            if pieces.is_empty() {
+                pieces.push(std::sync::Arc::clone(node.mesh));
+            }
+            entry.insert(pieces);
+        }
+    }
+    if !split_required {
+        return write_prepared_scene(nodes, unit, opts);
+    }
+    let mut expanded = Vec::new();
+    let mut names = Vec::new();
+    for node in nodes {
+        let parts = &cache[&std::sync::Arc::as_ptr(node.mesh)];
+        if expanded.len().saturating_add(parts.len()) > 200_000 {
+            return Err("GLB precision: too many expanded scene nodes".into());
+        }
+        for (i, part) in parts.iter().enumerate() {
+            names.push(if i == 0 { node.name.to_owned() } else { format!("{}__island_{i}", node.name) });
+            expanded.push((part, node));
+        }
+    }
+    let split: Vec<_> = expanded.iter().zip(&names).map(|(&(mesh, node), name)| {
+        SceneExportNode { name, mesh, group: node.group, trs: node.trs }
+    }).collect();
+    write_prepared_scene(&split, unit, opts)
+}
+
+fn write_prepared_scene(
+    nodes: &[crate::instancing::SceneExportNode<'_>],
+    unit: Unit,
+    opts: crate::instancing::GlbSceneOptions,
+) -> Result<Vec<u8>, String> {
     use crate::instancing::{
         choose_scene_pack_strategy, deduplicate_scene_nodes, partition_spatial_cells,
         ClusterPackFeatures, DedupInstance, ScenePackStrategy,
@@ -690,7 +821,7 @@ pub fn write_scene_glb_bytes_with_options(
     for (pi, arc_mesh) in prototypes.iter().enumerate() {
         let mesh = arc_mesh.as_ref();
         let has_mats = !mesh.materials.is_empty();
-        origins[pi] = glb_origin(mesh, k)?;
+        origins[pi] = checked_origin(mesh, k)?;
         let packed = pack_glb_primitives(mesh, opts.yup, k, origins[pi]);
         if packed.is_empty() {
             continue;

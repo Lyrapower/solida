@@ -17,6 +17,7 @@
       "node": "./lib/index.mjs",
       "default": "./lib/index.mjs"
     },
+    "./precision-view": "./lib/precision-view.mjs",
     "./edge": {
       "types": "./lib/index.d.ts",
       "import": "./lib/edge.mjs"

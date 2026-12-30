@@ -55,6 +55,12 @@ jobs:
           node tests/obj_precision_smoke.mjs target/release/forma
           node tests/glb_precision_smoke.mjs target/release/forma
 
+      - name: Chromium WebGL2 readback with Three.js and Babylon.js
+        timeout-minutes: 5
+        run: |
+          npm ci --prefix tests/glb-browser --ignore-scripts --no-audit --no-fund
+          TMPDIR="$(mktemp -d)" node tests/glb-browser/run.mjs "$RUNNER_TEMP/glb-pixels" target/release/forma
+
   local-path-guard:
     name: Local path guard
     runs-on: ubuntu-latest
