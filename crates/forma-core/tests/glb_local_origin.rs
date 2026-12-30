@@ -166,3 +166,30 @@ fn tiny_instance_offsets_survive_automatic_trs_composition() {
         .map(|p| p.y).fold(f64::INFINITY, f64::min);
     assert!((low(0.12)-low(0.04)-1e-11).abs()<1e-17);
 }
+
+#[test]
+fn translated_copies_keep_the_reference_rise_in_single_and_scene_paths() {
+    for step in [-110., -80., -55., 50., 75., 120.] {
+        let first = steps(1.).unwrap();
+        let mut other = first.clone();
+        other.translate(Vec3::new(0., step, 0.));
+        let mut both = first;
+        both.append_mesh(&other);
+        let mesh = Arc::new(both);
+        let node = SceneExportNode { name: "pair", group: None, mesh: &mesh, trs: Trs::IDENTITY };
+        for bytes in [
+            write_glb_bytes_with_unit(&mesh, true, Unit::Millimeter).unwrap(),
+            write_scene_glb_bytes_with_options(&[node], Unit::Millimeter, GlbSceneOptions::default()).unwrap(),
+        ] {
+            let out = read_glb_bytes(&bytes).unwrap();
+            let mut levels: Vec<_> = out.verts.iter()
+                .filter(|p| (p.x-0.04).abs()<2e-9 && p.z==0.)
+                .map(|p| p.y).collect();
+            levels.sort_by(f64::total_cmp);
+            assert_eq!(levels.len(), 4);
+            for pair in levels.chunks_exact(2) {
+                assert!(((pair[1]-pair[0])/1e-11-1.).abs()<1e-6, "step {step}");
+            }
+        }
+    }
+}

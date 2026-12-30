@@ -485,7 +485,7 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
             name, mesh: part, group: None, trs: Trs::IDENTITY,
         }).collect();
         return write_prepared_scene(&nodes, unit, GlbSceneOptions {
-            yup, deduplicate: false, ..Default::default()
+            yup, deduplicate: true, ..Default::default()
         });
     }
     let t = crate::instancing::Trs::from_translation(origin).to_gltf_space(yup, k);
