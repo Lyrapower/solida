@@ -177,12 +177,74 @@ struct PackedGlbPrim {
     bmax: [f32; 3],
 }
 
+// Measure edge-vector error in model space before welding. For each axis
+// try anchoring the shortest affected edge, keeping zero when already safe.
+// A bounding-box centre would leave a tiny step far from the origin.
+fn glb_origin(mesh: &PolyMesh, scale: f64) -> Result<Vec3, String> {
+    let mut origin = [0.0; 3];
+    let mut shortest = [f64::INFINITY; 3];
+    let edges = || mesh.faces.iter().flat_map(|f| {
+        f.verts.iter().zip(f.verts.iter().cycle().skip(1)).map(|(&i, &j)| {
+            (mesh.verts[i].to_array(), mesh.verts[j].to_array())
+        })
+    });
+    let span = |a: [f64; 3], b: [f64; 3]| {
+        (a[0]-b[0]).abs().max((a[1]-b[1]).abs()).max((a[2]-b[2]).abs())
+    };
+    let error = |a: f64, b: f64, o: f64| {
+        let local = |v: f64| ((v - o) * scale) as f32 as f64;
+        ((local(b) - local(a)) / scale - (b - a)).abs()
+    };
+    let mut absolute = [0.0_f64; 3];
+    let mut local = [0.0_f64; 3];
+    const TARGET: f64 = 1e-6;
+    for (a, b) in edges() {
+        let size = span(a, b);
+        if size == 0.0 {
+            continue;
+        }
+        for axis in 0..3 {
+            let e = error(a[axis], b[axis], 0.0) / size;
+            if !e.is_finite() {
+                return Err("GLB precision: position outside float32 range".into());
+            }
+            absolute[axis] = absolute[axis].max(e);
+            if size < shortest[axis] && e > TARGET {
+                shortest[axis] = size;
+                origin[axis] = a[axis].min(b[axis]);
+            }
+        }
+    }
+    if origin != [0.0; 3] {
+        for (a, b) in edges() {
+            let size = span(a, b);
+            if size > 0.0 {
+                for axis in 0..3 {
+                    let e = error(a[axis], b[axis], origin[axis]) / size;
+                    local[axis] = if e.is_finite() { local[axis].max(e) } else { f64::INFINITY };
+                }
+            }
+        }
+        for axis in 0..3 {
+            if local[axis] >= absolute[axis] {
+                origin[axis] = 0.0;
+            }
+            // Ordinary curved tessellations can need several ppm. Refuse
+            // substantial unresolved distortion rather than deleting faces.
+            if local[axis].min(absolute[axis]) > 1e-3 {
+                return Err("GLB precision: incompatible edge scales within one mesh; split into separate parts or use OBJ".into());
+            }
+        }
+    }
+    Ok(Vec3::new(origin[0], origin[1], origin[2]))
+}
+
 /// Build per-material-group compacted, unconditionally welded triangle primitives with
 /// strictly unit-length normals for compact, engine-clean glTF 2.0 export.
 /// Positions are scaled by `scale` (`unit.meters_per_unit()`) to glTF metres.
 /// Weld only positions that encode the same float32 coordinates (signed zero
 /// canonicalized); a second positional quantization can erase representable faces.
-fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbPrim> {
+fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64, origin: Vec3) -> Vec<PackedGlbPrim> {
     use std::collections::HashMap;
     let conv = |p: Vec3| -> [f32; 3] {
         if yup {
@@ -256,7 +318,7 @@ fn pack_glb_primitives(mesh: &PolyMesh, yup: bool, scale: f64) -> Vec<PackedGlbP
             for (slot, ci) in [ca, cb, cc].into_iter().enumerate() {
                 let vi = f.verts[ci];
                 let v = mesh.verts[vi] * scale;
-                let p = conv(v);
+                let p = conv((mesh.verts[vi] - origin) * scale);
                 let n = normalize_f32_unit(conv(cn[ci]), fallback_n, yup);
                 let uv_opt = if emit_group_uvs {
                     let uv = if has_face_uvs {
@@ -335,7 +397,15 @@ pub fn write_glb_bytes(mesh: &PolyMesh, yup: bool) -> Result<Vec<u8>, String> {
 /// so vertex positions are scaled from `unit` to metres (normals are unaffected).
 pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Result<Vec<u8>, String> {
     let has_mats = !mesh.materials.is_empty();
-    let prims = pack_glb_primitives(mesh, yup, unit.meters_per_unit());
+    let k = unit.meters_per_unit();
+    let origin = glb_origin(mesh, k)?;
+    let t = crate::instancing::Trs::from_translation(origin).to_gltf_space(yup, k);
+    let offset = if t.translation == [0.0; 3] {
+        String::new()
+    } else {
+        format!(",\"translation\":{}", serde_json::json!(t.translation))
+    };
+    let prims = pack_glb_primitives(mesh, yup, k, origin);
     if prims.is_empty() {
         return Err("cannot export empty mesh to GLB".into());
     }
@@ -488,8 +558,9 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
 
     let yup_flag = if yup { "true" } else { "false" };
     let mut json_bytes = format!(
-        r#"{{"asset":{{"version":"2.0","generator":"forma-core 0.4","extras":{{"forma_yup":{}}}}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0,"name":"forma_mesh"}}],"meshes":[{{"name":"forma_mesh","primitives":[{}]}}]{}{},"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}}"#,
+        r#"{{"asset":{{"version":"2.0","generator":"forma-core 0.4","extras":{{"forma_yup":{}}}}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0,"name":"forma_mesh"{}}}],"meshes":[{{"name":"forma_mesh","primitives":[{}]}}]{}{},"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}}"#,
         yup_flag,
+        offset,
         prims_json,
         mats_json,
         exts_json,
@@ -615,10 +686,12 @@ pub fn write_scene_glb_bytes_with_options(
         proto_clusters[inst.proto_idx].push(ii);
     }
 
+    let mut origins = vec![Vec3::ZERO; prototypes.len()];
     for (pi, arc_mesh) in prototypes.iter().enumerate() {
         let mesh = arc_mesh.as_ref();
         let has_mats = !mesh.materials.is_empty();
-        let packed = pack_glb_primitives(mesh, opts.yup, k);
+        origins[pi] = glb_origin(mesh, k)?;
+        let packed = pack_glb_primitives(mesh, opts.yup, k, origins[pi]);
         if packed.is_empty() {
             continue;
         }
@@ -747,27 +820,14 @@ pub fn write_scene_glb_bytes_with_options(
 
     let emit_trs_node = |name: &str, mesh_idx: usize, trs: crate::instancing::Trs| -> serde_json::Value {
         let mut node_obj = serde_json::json!({"name": name, "mesh": mesh_idx});
-        if trs.has_translation() {
-            node_obj["translation"] = serde_json::json!([
-                trs.translation[0] as f32,
-                trs.translation[1] as f32,
-                trs.translation[2] as f32
-            ]);
+        if trs.translation != [0.0; 3] {
+            node_obj["translation"] = serde_json::json!(trs.translation);
         }
-        if trs.has_rotation() {
-            node_obj["rotation"] = serde_json::json!([
-                trs.rotation[0] as f32,
-                trs.rotation[1] as f32,
-                trs.rotation[2] as f32,
-                trs.rotation[3] as f32
-            ]);
+        if trs.rotation != crate::instancing::Trs::IDENTITY.rotation {
+            node_obj["rotation"] = serde_json::json!(trs.rotation);
         }
-        if trs.has_scale() {
-            node_obj["scale"] = serde_json::json!([
-                trs.scale[0] as f32,
-                trs.scale[1] as f32,
-                trs.scale[2] as f32
-            ]);
+        if trs.scale != [1.0; 3] {
+            node_obj["scale"] = serde_json::json!(trs.scale);
         }
         node_obj
     };
@@ -815,7 +875,9 @@ pub fn write_scene_glb_bytes_with_options(
             has_nonuniform_scale: has_nonunif,
             spatial_spread_ratio: spread_diag / proto_diag,
             same_group_fraction: if idxs.is_empty() { 0.0 } else { max_grp as f64 / idxs.len() as f64 },
-            allow_gpu_instancing: opts.gpu_instancing,
+            // GPU instance offsets are float32. Use shared meshes with
+            // ordinary TRS nodes for precision-sensitive prototypes.
+            allow_gpu_instancing: opts.gpu_instancing && origins[pi].to_array() == [0.0; 3],
             preserve_node_names: opts.preserve_node_names,
         };
         proto_strategies[pi] = choose_scene_pack_strategy(&feats);
@@ -827,7 +889,9 @@ pub fn write_scene_glb_bytes_with_options(
         let strat = proto_strategies[inst.proto_idx];
         match strat {
             ScenePackStrategy::Standalone | ScenePackStrategy::DataInstance => {
-                let gtrs = inst.trs.to_gltf_space(opts.yup, k);
+                let mut trs = inst.trs;
+                trs.translation = trs.apply_point(origins[inst.proto_idx]).to_array();
+                let gtrs = trs.to_gltf_space(opts.yup, k);
                 push_child_node(
                     emit_trs_node(inst.name, mesh_idx, gtrs),
                     inst.group,
