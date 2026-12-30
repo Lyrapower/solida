@@ -6,22 +6,22 @@ use forma_core::math::Vec3;
 use forma_core::{PolyMesh, Unit};
 use std::sync::Arc;
 
-fn steps(y: f64) -> PolyMesh {
+fn steps(y: f64) -> Result<PolyMesh, String> {
     let points = [
         (0., 0.), (10., 0.), (10., 0.001), (20., 0.001),
         (20., 0.00101), (30., 0.00101), (30., 0.0010101), (40., 0.0010101),
         (40., 0.00101011), (60., 0.00101011), (60., 40.), (0., 40.),
     ];
-    let mut mesh = forma_core::primitives::make_extrude_2d(&points, 0., 10., 1).unwrap();
+    let mut mesh = forma_core::primitives::make_extrude_2d(&points, 0., 10., 1)?;
     mesh.translate(Vec3::new(0., y, 0.));
-    mesh
+    Ok(mesh)
 }
 
 #[test]
 fn actual_reader_preserves_steps_across_two_writes() {
     for yup in [false, true] {
         for offset in [0., 0.125, 0.5, 1., -1., 10.] {
-            let mut mesh = steps(offset);
+            let mut mesh = steps(offset).unwrap();
             for unit in [Unit::Millimeter, Unit::Meter] {
                 let bytes = write_glb_bytes_with_unit(&mesh, yup, unit).unwrap();
                 mesh = read_glb_bytes(&bytes).unwrap();
@@ -41,7 +41,7 @@ fn actual_reader_preserves_steps_across_two_writes() {
 
 #[test]
 fn grouped_rotated_scaled_instances_restore_origin_before_trs() {
-    let mesh = Arc::new(steps(1.));
+    let mesh = Arc::new(steps(1.).unwrap());
     let q = std::f64::consts::FRAC_1_SQRT_2;
     let nodes: Vec<_> = (0..16).map(|i| SceneExportNode {
         name: "part", group: Some("assembly"), mesh: &mesh,
@@ -69,8 +69,8 @@ fn grouped_rotated_scaled_instances_restore_origin_before_trs() {
 
 #[test]
 fn distant_tiny_clusters_fail_instead_of_silent_loss() {
-    let mut mesh = steps(1.);
-    mesh.append_mesh(&steps(101.));
+    let mut mesh = steps(1.).unwrap();
+    mesh.append_mesh(&steps(101.).unwrap());
     assert!(write_glb_bytes_with_unit(&mesh, true, Unit::Millimeter)
         .unwrap_err().contains("GLB precision"));
 }
