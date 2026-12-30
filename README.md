@@ -84,7 +84,9 @@ float32 positions and restores the offset through the node transform.
 Run `node tests/glb_precision_smoke.mjs` for world coordinates, dimensions,
 signed volume, topology and reload checks. The 48-case Rust and Node study
 covers six offsets, two units and both single-part and scene outputs.
-Viewers that flatten world positions to float32 can still lose fine detail.
+[Inspect two distant plates in Chromium](docs/GLB_BROWSER.md). The 0.01 nm
+step spans 128 pixels with the Three.js and Babylon.js inspection adapters.
+An absolute float32 bake lost the entire step in the same WebGL2 test.
 
 ### Upstream npm — Zero-Install (Cross-Platform WASM)
 

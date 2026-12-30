@@ -15,7 +15,7 @@ The largest measured error in the final rise was 0.091 ppm rounded up. The accep
 
 ## Encoding and reload
 
-For each mesh axis, measure the worst component error of the rounded edge vector divided by the longest component of that edge. Above 1 ppm try the lower endpoint of the shortest affected edge as a local origin. Keep that axis shift only when the worst error improves. Ordinary curved tessellations can exceed the trigger even at their best origin. If the better choice still exceeds 0.1%, the writer rejects the mesh. Split distant detail into separate parts or keep an OBJ reference. This guard measures polygon edges and does not certify all possible distances.
+For each mesh axis, measure the worst component error of the rounded edge vector divided by the longest component of that edge. Above 1 ppm try the lower endpoint of the shortest affected edge as a local origin. Keep that axis shift only when the worst error improves. Ordinary curved tessellations can exceed the trigger even at their best origin. If the better choice still exceeds 0.1%, the writer rejects the mesh. The [multi-island writer](GLB_BROWSER.md) now tries separate origins for disconnected surfaces before returning a precision error. This guard measures polygon edges and does not certify all possible distances.
 
 The exporter subtracts the origin in model units before rounding, leaves UV projection in the original frame and stores local accessor bounds. The scene writer restores the origin through the instance scale, rotation and translation, then converts axes and units. Rebasing disables float32 GPU instance batches for that prototype. Mesh sharing remains available. The GLB reader welds identical world-space values with canonical signed zero. The previous 10 micrometre import grid could merge distinct points. OBJ and STL import remain unchanged.
 
@@ -36,4 +36,4 @@ The JS reader resolves indexed POSITION values from the binary chunk, applies tr
 
 Negative controls cover an omitted rise, dropped, duplicated and reversed triangles, translation errors, collapsed and stretched heights, and incompatible detail clusters. The JS reader deliberately rejects transforms outside the translation fixture. The Rust tests exercise the broader TRS path.
 
-**NOT YET ACCEPTED** — arbitrary feature distributions, exact CAD equivalence, third-party GPU viewers and consumers that flatten transformed coordinates back to float32. Re-export from the source model to restore detail already absent from an old GLB.
+See [browser measurements and limits](GLB_BROWSER.md) for Three.js and Babylon.js. Arbitrary feature distributions, exact CAD equivalence and physical GPU coverage remain **NOT YET ACCEPTED**. Re-export from the source model to restore detail already absent from an old GLB.
