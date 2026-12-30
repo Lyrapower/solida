@@ -122,3 +122,47 @@ fn one_prototype_multiple_instances_does_not_drop_islands() {
     assert_eq!((out.verts.len(), out.faces.len()), (240, 440));
     assert_eq!(MeshInvariants::compute(&out).boundary_edges, 0);
 }
+
+#[test]
+fn similar_profiles_must_not_share_different_rises() {
+    let near = Arc::new(steps(1.).unwrap());
+    let mut far = steps(101.).unwrap();
+    for v in &mut far.verts {
+        if (v.y - 101.00101011).abs() < 1e-12 {
+            v.y += 1e-8;
+        }
+    }
+    let far = Arc::new(far);
+    let nodes = [&near, &far].map(|mesh| SceneExportNode {
+        name: "step", group: None, mesh, trs: Trs::IDENTITY,
+    });
+    let bytes = write_scene_glb_bytes_with_options(&nodes, Unit::Millimeter, GlbSceneOptions::default()).unwrap();
+    let out = read_glb_bytes(&bytes).unwrap();
+    let mut levels: Vec<_> = out.verts.iter()
+        .filter(|p| (p.x-0.04).abs()<2e-9 && p.z==0.)
+        .map(|p| p.y).collect();
+    levels.sort_by(f64::total_cmp);
+    assert_eq!(levels.len(), 4);
+    assert!(((levels[1]-levels[0])/1e-11-1.).abs() < 1e-6);
+    assert!(((levels[3]-levels[2])/2e-11-1.).abs() < 1e-6);
+}
+
+#[test]
+fn tiny_instance_offsets_survive_automatic_trs_composition() {
+    let mut first = steps(1.).unwrap();
+    first.scale(Vec3::new(0.001, 0.001, 0.001));
+    let mut second = first.clone();
+    second.translate(Vec3::new(0.08, 0., 0.));
+    let a = Arc::new(first);
+    let b = Arc::new(second);
+    let nodes = [
+        SceneExportNode { name: "a", group: None, mesh: &a, trs: Trs::IDENTITY },
+        SceneExportNode { name: "b", group: None, mesh: &b,
+            trs: Trs::from_translation(Vec3::new(0., 1e-11, 0.)) },
+    ];
+    let bytes = write_scene_glb_bytes_with_options(&nodes, Unit::Meter, GlbSceneOptions::default()).unwrap();
+    let mesh = read_glb_bytes(&bytes).unwrap();
+    let low = |x: f64| mesh.verts.iter().filter(|p| (p.x-x).abs()<2e-9)
+        .map(|p| p.y).fold(f64::INFINITY, f64::min);
+    assert!((low(0.12)-low(0.04)-1e-11).abs()<1e-17);
+}

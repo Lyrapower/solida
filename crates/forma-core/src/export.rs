@@ -720,22 +720,21 @@ pub fn write_scene_glb_bytes_with_options(
 ) -> Result<Vec<u8>, String> {
     use crate::instancing::SceneExportNode;
     use std::collections::HashMap;
-    // Cache shared Arc prototypes. Never recover an approximate TRS across
-    // independent fine details: tolerance-based matching can erase a step.
+    // Split each shared prototype once. Instance recovery checks feature scale.
     let mut cache = HashMap::new();
-    let mut sensitive = false;
+    let mut split_required = false;
     for node in nodes {
         let key = std::sync::Arc::as_ptr(node.mesh);
         if let std::collections::hash_map::Entry::Vacant(entry) = cache.entry(key) {
-            let (origin, mut pieces) = precision_parts(node.mesh, unit.meters_per_unit())?;
-            sensitive |= !pieces.is_empty() || origin.to_array() != [0.0; 3];
+            let (_, mut pieces) = precision_parts(node.mesh, unit.meters_per_unit())?;
+            split_required |= !pieces.is_empty();
             if pieces.is_empty() {
                 pieces.push(std::sync::Arc::clone(node.mesh));
             }
             entry.insert(pieces);
         }
     }
-    if !sensitive {
+    if !split_required {
         return write_prepared_scene(nodes, unit, opts);
     }
     let mut expanded = Vec::new();
@@ -753,7 +752,7 @@ pub fn write_scene_glb_bytes_with_options(
     let split: Vec<_> = expanded.iter().zip(&names).map(|(&(mesh, node), name)| {
         SceneExportNode { name, mesh, group: node.group, trs: node.trs }
     }).collect();
-    write_prepared_scene(&split, unit, crate::instancing::GlbSceneOptions { deduplicate: false, ..opts })
+    write_prepared_scene(&split, unit, opts)
 }
 
 fn write_prepared_scene(

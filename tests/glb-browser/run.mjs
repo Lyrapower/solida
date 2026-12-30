@@ -1,4 +1,3 @@
-import chrome from '@sparticuz/chromium';
 import {chromium} from 'playwright-core';
 import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
@@ -85,14 +84,25 @@ const server=createServer((req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 let browser;
 try{
-  browser=await chromium.launch({executablePath:await chrome.executablePath(),args:chrome.args});
+  const executablePath=process.env.GLB_CHROME;
+  if(executablePath) {
+    browser=await chromium.launch({executablePath,headless:process.env.GLB_HEADED!=='1'});
+  } else {
+    const {default:chrome}=await import('@sparticuz/chromium');
+    browser=await chromium.launch({executablePath:await chrome.executablePath(),args:chrome.args});
+  }
   const page=await browser.newPage();
   page.on('pageerror',e=>console.error(e));
   page.on('console',msg=>{if(msg.type()==='error') console.error(msg.text())});
   await page.goto('http://127.0.0.1:'+server.address().port+'/');
   await page.waitForFunction(()=>!!window.info,null,{timeout:12000});
   const report={browser:browser.version(),...await page.evaluate(()=>window.info),results:[]};
+  report.launch=executablePath?'system':'bundled';
   console.log(report);
+  if(process.env.GLB_REJECT_SOFTWARE==='1'){
+    assert(report.renderer&&!/swiftshader|llvmpipe|lavapipe|software|basic render|softpipe/i.test(report.renderer),
+      'Software or unidentified renderer rejected');
+  }
   for(const {file,offsets} of runs) {
     const rows=await page.evaluate(a=>window.run(...a),[file,offsets,file===runs[0].file]);
     report.results.push(...rows);
