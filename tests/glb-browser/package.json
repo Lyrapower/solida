@@ -1,1 +1,1 @@
-{"name":"solida-glb-browser","private":true,"type":"module","dependencies":{"@sparticuz/chromium":"158.0.1","babylonjs":"8.20.0","babylonjs-loaders":"8.20.0","playwright-core":"1.55.0","three":"0.170.0"}}
+{"name":"solida-glb-browser","private":true,"type":"module","dependencies":{"@sparticuz/chromium":"158.0.1","babylonjs":"8.20.0","babylonjs-loaders":"8.20.0","playwright-core":"1.55.0","three":"0.170.0"},"devDependencies":{"esbuild":"0.25.12"}}
