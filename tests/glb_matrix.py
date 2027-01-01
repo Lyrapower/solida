@@ -415,6 +415,57 @@ def refused_trials(out,cmd):
     print('Refused without a file',sum(t['exit']!=0 for t in trials))
 
 
+def silent_trials(out,cmd):
+    """Exports that used to report success after losing a detail."""
+    tiny=1e-8
+    def prism(points):
+        return 'extrude2d(['+','.join(f'({x:.15g},{y:.15g})' for x,y in points)+'],0,5)'
+    def notched(*lips):
+        cuts=[p for x in sorted(lips,reverse=True) for p in ((x+tiny,51),(x-7,21),(x,51))]
+        return prism([(0,1),(100,1),(100,51),*cuts,(0,51)])
+    def wall(left,right):
+        return prism([(0,0),(20,0),(20+right,100),(left,100)])
+    three=prism([(0,0),(20,0),(20+tiny,100),(10+tiny,100),(10,.5),(tiny,100)])
+    # name, parts, scene, outcome, corners per part, lean of each right wall
+    cases=[('notch',[notched(63.7)],False,'kept',[14],None),
+           ('two-notches',[notched(33.3,77.7)],False,'refused',None,None),
+           ('lean',[wall(0,tiny)],False,'kept',[8],[tiny]),
+           ('two-leans',[wall(-tiny,tiny)],False,'kept',[12],[tiny]),
+           ('three-leans',[three],False,'warned',[12],None),
+           ('pair',[wall(0,0),wall(0,tiny)],True,'kept',[8,8],[0,tiny]),
+           ('pair-reversed',[wall(0,tiny),wall(0,0)],True,'kept',[8,8],[tiny,0])]
+    records=[]
+    for name,parts,scene,outcome,corners,leans in cases:
+        source='units("mm")\n'+''.join(f'p{i} = {p}\n' for i,p in enumerate(parts))
+        dest=out/f'silent-{name}.glb'
+        dest.with_suffix('.forma').write_text(source)
+        args=cmd+['eval','--strict']+(['--scene'] if scene else [])+['--out',str(dest)]
+        proc=subprocess.run(args,input=source,text=True,capture_output=True,timeout=30)
+        row=dict(case=name,command=args,exit=proc.returncode,stderr=proc.stderr,outcome=outcome)
+        records.append(row)
+        (out/'silent.json').write_text(json.dumps(records,indent=2))
+        if outcome=='refused':
+            assert proc.returncode!=0 and not dest.exists() and 'GLB precision' in proc.stderr,row
+            continue
+        assert proc.returncode==0,row
+        doc,binary=unpack(dest.read_bytes())
+        flat=doc['asset']['extras'].get('forma_flattened_faces',0)
+        assert (flat>0)==('WARN: ' in proc.stderr)==(outcome=='warned'),row
+        nodes=[ts for _,ts in decode(doc,binary)]
+        bodies=nodes if scene else [[t for ts in nodes for t in ts]]
+        assert len(bodies)==len(corners),(name,'parts')
+        for i,ts in enumerate(bodies):
+            pts={p for t in ts for p in t}
+            assert len(pts)==corners[i],(name,'corners',len(pts))
+            edges=Counter((a,b) for t in ts for a,b in zip(t,t[1:]+t[:1]))
+            assert all(n==1 and edges[b,a]==1 for (a,b),n in edges.items()),(name,'not closed')
+            if leans:
+                right=[max(x for x,y,_ in pts if (y>.05)==top) for top in (True,False)]
+                error=abs(right[0]-right[1]-leans[i]*.001)
+                assert error<=1e-14,(name,'lean',right)
+    print('Silent losses checked',len(cases))
+
+
 def run(out,cmd):
     out.mkdir()
     records=[]
@@ -445,6 +496,7 @@ def run(out,cmd):
         return True
     connected_trials(out,cmd)
     refused_trials(out,cmd)
+    silent_trials(out,cmd)
     return False
 
 

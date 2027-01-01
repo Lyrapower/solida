@@ -255,7 +255,7 @@ fn export_single_path(
                 "OK exported multi-node scene '{p}' ({byte_len} bytes, parts={})",
                 scene.part_names().len()
             );
-            Ok((msg, None))
+            Ok((with_flattened_warning(msg, &path), None))
         }
     } else if ext == "png" {
         let t0 = Instant::now();
@@ -295,7 +295,14 @@ fn export_single_path(
             inv.non_manifold_edges,
             inv.volume
         );
-        Ok((msg, None))
+        Ok((with_flattened_warning(msg, &path), None))
+    }
+}
+
+fn with_flattened_warning(msg: String, path: &std::path::Path) -> String {
+    match forma_core::export::flattened_warning_for(path) {
+        Some(warning) => format!("{msg}\n{warning}"),
+        None => msg,
     }
 }
 

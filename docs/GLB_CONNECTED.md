@@ -29,6 +29,21 @@ The writer still returns an error and leaves no file in these cases. Every row e
 
 OBJ export still works for the refused fixtures.
 
+## Details that used to vanish silently
+
+Short edges are not the only detail float32 can lose. Four cases exported with exit code 0 and no message, and now have tests.
+
+| Case | Before | Now |
+| --- | --- | --- |
+| Two lips of a narrow notch with no edge between them | Both lips landed on one position, so the surface was no longer closed | The origin moves next to the notch. If no origin keeps every pair of corners apart, the export is an error |
+| A wall that leans very slightly, such as 10 pm over 100 mm | Written square, or with the wrong lean | The origin moves next to the wall, or the part is cut into two charts |
+| A straight part and a slightly leaning copy in one scene | Both used the mesh of whichever came first | Parts share a mesh only if they differ by rounding alone |
+| Reading a two-chart GLB back into Solida | Node numbers could be off in the last bit, which opened the seam | Numbers are read exactly |
+
+A lean that neither an origin nor two charts can keep is still written flat. The export succeeds and prints `WARN: N face(s) lean by less than GLB can store`. The count is also in `asset.extras.forma_flattened_faces` for callers that use the library, WASM or MCP. It is not an error because remeshed models contain leans of the same size from rounding, and refusing them would block normal work. Those models can also get the warning.
+
+Two walls passing through each other after rounding are checked only on the two-chart path. On the ordinary path this is NOT YET ACCEPTED.
+
 ## Viewer evidence
 
 Three.js r170 and Babylon.js 8.20.0 each load the same eight positive GLBs, four of them slanted, and ten corrupt controls. Inspect from opposite sides of X = 10 mm at depth 2.5 mm with a 1 mm eye distance. The orthographic field is 20 pm × 4 mm, with near and far planes 0.5 and 1.5 mm. Check all 65,536 pixels of both views against the central 128 columns. Record default world rendering independently. On Chromium 158.0.8127.0 with ANGLE Vulkan SwiftShader the default Three.js mask matched and Babylon showed zero covered pixels. Camera-relative rendering matched in both. A stretched step covered 40,960 pixels instead of 32,768. The seam, missing-node and collapse checks also examine loader geometry. Winding reversal is tested by the independent reader.

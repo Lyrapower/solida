@@ -224,6 +224,15 @@ async function main() {
         await writeFile(outPath, session.exportBytes(ext));
       }
     }
+    if (outPath && extname(outPath).toLowerCase() === ".glb") {
+      const glb = await readFile(outPath);
+      const flat = JSON.parse(glb.toString("utf8", 20, 20 + glb.readUInt32LE(12))).asset?.extras?.forma_flattened_faces;
+      if (flat) {
+        process.stderr.write(
+          `WARN: ${flat} face(s) lean by less than GLB can store and were written flat. Use OBJ to keep them.\n`
+        );
+      }
+    }
     if (renderPath) {
       const pngBytes = exportScene
         ? session.exportScenePngBytes(renderSize, renderView)

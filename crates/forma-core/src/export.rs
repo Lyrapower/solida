@@ -233,7 +233,144 @@ fn glb_frame(mesh: &PolyMesh, scale: f64) -> Result<(Vec3, f64), String> {
         }
     }
     let worst = absolute.into_iter().fold(0.0_f64, f64::max);
-    Ok((Vec3::new(origin[0], origin[1], origin[2]), worst))
+    if worst > 1e-3 {
+        return Ok((Vec3::from_array(origin), worst));
+    }
+    // Edge lengths can all be right while two separate corners still land on
+    // one float32 position, or a slanted wall becomes square. Keep the origin
+    // when nothing is lost. Otherwise move it next to the detail.
+    if lost_detail(mesh, origin, scale, 1e-3).is_none() {
+        return Ok((Vec3::from_array(origin), worst));
+    }
+    let search = |limit: f64| {
+        let mut origin = origin;
+        let mut tried = Vec::new();
+        while let Some((axis, at)) = lost_detail(mesh, origin, scale, limit) {
+            if tried.contains(&(axis, at.to_bits())) || tried.len() == 6 {
+                return None;
+            }
+            tried.push((axis, at.to_bits()));
+            origin[axis] = at;
+        }
+        let mut moved = 0.0_f64;
+        for (a, b) in edges() {
+            let size = span(a, b);
+            if size > 0.0 {
+                for axis in 0..3 {
+                    moved = moved.max(error(a[axis], b[axis], origin[axis]) / size);
+                }
+            }
+        }
+        (moved <= worst.max(TARGET)).then_some((Vec3::from_array(origin), moved))
+    };
+    if let Some(frame) = search(1e-3) {
+        return Ok(frame);
+    }
+    // No origin keeps every slant exact. Save the ones that would vanish, then
+    // at least the separate corners. Corners made one break the surface, so a
+    // frame that cannot keep them apart is unusable.
+    for limit in [0.5, f64::INFINITY] {
+        if lost_detail(mesh, origin, scale, limit).is_none() {
+            return Ok((Vec3::from_array(origin), worst));
+        }
+        if let Some(frame) = search(limit) {
+            return Ok(frame);
+        }
+    }
+    Ok((Vec3::ZERO, f64::INFINITY))
+}
+
+// Differences up to this size are rounding left over from modelling.
+fn modelling_noise(mesh: &PolyMesh) -> f64 {
+    mesh.verts.iter().flat_map(|v| v.to_array()).fold(0.0_f64, |m, x| m.max(x.abs())) * 1e-12
+}
+
+fn packed_position(v: Vec3, origin: [f64; 3], scale: f64) -> [f32; 3] {
+    let v = v.to_array();
+    [0, 1, 2].map(|d| ((v[d] - origin[d]) * scale) as f32 + 0.0)
+}
+
+// The axis and low end of a face whose extent is off by more than `limit`.
+fn lost_slant(mesh: &PolyMesh, face: usize, origin: [f64; 3], scale: f64, limit: f64, noise: f64) -> Option<(usize, f64)> {
+    let mut source = [[f64::INFINITY, f64::NEG_INFINITY]; 3];
+    let mut packed = source;
+    for &i in &mesh.faces[face].verts {
+        let (v, p) = (mesh.verts[i].to_array(), packed_position(mesh.verts[i], origin, scale));
+        for d in 0..3 {
+            source[d] = [source[d][0].min(v[d]), source[d][1].max(v[d])];
+            packed[d] = [packed[d][0].min(p[d].into()), packed[d][1].max(p[d].into())];
+        }
+    }
+    (0..3).find_map(|d| {
+        let want = source[d][1] - source[d][0];
+        let got = (packed[d][1] - packed[d][0]) / scale;
+        (want > noise && (got - want).abs() > want * limit).then_some((d, source[d][0]))
+    })
+}
+
+// The axis and coordinate of the first detail this origin would lose, if any:
+// a slant off by more than `limit`, or two separate corners made one.
+fn lost_detail(mesh: &PolyMesh, origin: [f64; 3], scale: f64, limit: f64) -> Option<(usize, f64)> {
+    use std::collections::hash_map::{Entry, HashMap};
+    let noise = modelling_noise(mesh);
+    if limit.is_finite() {
+        let slant = (0..mesh.faces.len()).find_map(|f| lost_slant(mesh, f, origin, scale, limit, noise));
+        if slant.is_some() {
+            return slant;
+        }
+    }
+    let mut at = HashMap::with_capacity(mesh.verts.len());
+    for &i in mesh.faces.iter().flat_map(|f| &f.verts) {
+        match at.entry(packed_position(mesh.verts[i], origin, scale).map(f32::to_bits)) {
+            Entry::Vacant(e) => {
+                e.insert(i);
+            }
+            Entry::Occupied(e) => {
+                let (a, b) = (mesh.verts[i].to_array(), mesh.verts[*e.get()].to_array());
+                let gap = [0, 1, 2].map(|d| (a[d] - b[d]).abs());
+                let axis = (0..3).max_by(|&p, &q| gap[p].total_cmp(&gap[q]))?;
+                if gap[axis] > noise {
+                    return Some((axis, a[axis].min(b[axis])));
+                }
+            }
+        }
+    }
+    None
+}
+
+// Slanted faces that this frame makes square to an axis.
+fn flattened_faces(mesh: &PolyMesh, origin: Vec3, scale: f64) -> usize {
+    let noise = modelling_noise(mesh);
+    (0..mesh.faces.len())
+        .filter(|&f| lost_slant(mesh, f, origin.to_array(), scale, 0.5, noise).is_some())
+        .count()
+}
+
+/// How many faces of this GLB lean by less than float32 can store and were
+/// written square to an axis. The writer records it in `asset.extras`.
+pub fn glb_flattened_faces(glb: &[u8]) -> u64 {
+    let json = || {
+        let size = u32::from_le_bytes(glb.get(12..16)?.try_into().ok()?) as usize;
+        let doc: serde_json::Value = serde_json::from_slice(glb.get(20..20_usize.checked_add(size)?)?).ok()?;
+        doc["asset"]["extras"]["forma_flattened_faces"].as_u64()
+    };
+    json().unwrap_or(0)
+}
+
+/// The same notice for a file already written. Other formats give none.
+pub fn flattened_warning_for(path: &Path) -> Option<String> {
+    if !path.extension()?.eq_ignore_ascii_case("glb") {
+        return None;
+    }
+    glb_flattened_warning(&std::fs::read(path).ok()?)
+}
+
+/// One line for people and agents when an export flattened something.
+pub fn glb_flattened_warning(glb: &[u8]) -> Option<String> {
+    let n = glb_flattened_faces(glb);
+    (n > 0).then(|| format!(
+        "WARN: {n} face(s) lean by less than GLB can store and were written flat. Use OBJ to keep them."
+    ))
 }
 
 mod charts;
@@ -246,11 +383,16 @@ fn checked_origin(mesh: &PolyMesh, scale: f64) -> Result<Vec3, String> {
     Ok(origin)
 }
 
+fn whole(mesh: &std::sync::Arc<PolyMesh>) -> crate::instancing::SceneExportNode<'_> {
+    crate::instancing::SceneExportNode { name: "", mesh, group: None, trs: crate::instancing::Trs::IDENTITY }
+}
+
 // Separate disconnected vertex sets first. A connected component beyond
 // the safety limit must go through the checked seam path before packing.
 fn precision_parts(mesh: &PolyMesh, scale: f64) -> Result<(Vec3, Vec<std::sync::Arc<PolyMesh>>), String> {
     let (origin, error) = glb_frame(mesh, scale)?;
-    if error <= 1e-6 {
+    let flattened = if error <= 1e-3 { flattened_faces(mesh, origin, scale) } else { 0 };
+    if error <= 1e-6 && flattened == 0 {
         return Ok((origin, Vec::new()));
     }
     use std::collections::HashMap;
@@ -296,10 +438,18 @@ fn precision_parts(mesh: &PolyMesh, scale: f64) -> Result<(Vec3, Vec<std::sync::
     // Ordinary tessellations can need a few ppm even with their best
     // origin. Avoid changing the node layout when splitting would not help.
     let mut worst = 0.0_f64;
+    let mut still_flat = 0;
     for part in &parts {
-        worst = worst.max(glb_frame(part, scale)?.1);
+        let (at, e) = glb_frame(part, scale)?;
+        worst = worst.max(e);
+        still_flat += flattened_faces(part, at, scale);
     }
-    if (parts.len() < 2 || worst >= error) && error <= 1e-3 {
+    let helps = if parts.len() < 2 {
+        flattened > 0 && charts::split(&whole(&std::sync::Arc::new(mesh.clone())), scale).is_ok()
+    } else {
+        worst < error || still_flat < flattened
+    };
+    if !helps && error <= 1e-3 {
         return Ok((checked_origin(mesh, scale)?, Vec::new()));
     }
     for part in &mut parts {
@@ -496,6 +646,10 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
     } else {
         format!(",\"translation\":{}", serde_json::json!(t.translation))
     };
+    let flat = match flattened_faces(mesh, origin, k) {
+        0 => String::new(),
+        n => format!(",\"forma_flattened_faces\":{n}"),
+    };
     let prims = pack_glb_primitives(mesh, yup, k, origin);
     if prims.is_empty() {
         return Err("cannot export empty mesh to GLB".into());
@@ -649,8 +803,9 @@ pub fn write_glb_bytes_with_unit(mesh: &PolyMesh, yup: bool, unit: Unit) -> Resu
 
     let yup_flag = if yup { "true" } else { "false" };
     let mut json_bytes = format!(
-        r#"{{"asset":{{"version":"2.0","generator":"forma-core 0.4","extras":{{"forma_yup":{}}}}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0,"name":"forma_mesh"{}}}],"meshes":[{{"name":"forma_mesh","primitives":[{}]}}]{}{},"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}}"#,
+        r#"{{"asset":{{"version":"2.0","generator":"forma-core 0.4","extras":{{"forma_yup":{}{}}}}},"scene":0,"scenes":[{{"nodes":[0]}}],"nodes":[{{"mesh":0,"name":"forma_mesh"{}}}],"meshes":[{{"name":"forma_mesh","primitives":[{}]}}]{}{},"buffers":[{{"byteLength":{}}}],"bufferViews":[{}],"accessors":[{}]}}"#,
         yup_flag,
+        flat,
         offset,
         prims_json,
         mats_json,
@@ -771,13 +926,21 @@ fn write_prepared_scene(
         if checked.contains(&ptr) {
             continue;
         }
-        if glb_frame(node.mesh, k)?.1 > 1e-3 {
+        let (origin, error) = glb_frame(node.mesh, k)?;
+        let pair = if error > 1e-3 {
+            Some(charts::split(node, k)?)
+        } else if flattened_faces(node.mesh, origin, k) > 0 {
+            charts::split(node, k).ok()
+        } else {
+            None
+        };
+        if let Some(pair) = pair {
             if nodes.len() + replacements.len() >= 200_000 {
                 return Err("GLB precision: too many expanded scene nodes".into());
             }
             replacements.insert(
                 i,
-                (charts::split(node, k)?, format!("{}__chart_1", node.name)),
+                (pair, format!("{}__chart_1", node.name)),
             );
         } else {
             checked.insert(ptr);
@@ -874,11 +1037,13 @@ fn encode_scene(
         proto_clusters[inst.proto_idx].push(ii);
     }
 
+    let mut flattened = 0;
     let mut origins = vec![Vec3::ZERO; prototypes.len()];
     for (pi, arc_mesh) in prototypes.iter().enumerate() {
         let mesh = arc_mesh.as_ref();
         let has_mats = !mesh.materials.is_empty();
         origins[pi] = checked_origin(mesh, k)?;
+        flattened += flattened_faces(mesh, origins[pi], k);
         let packed = pack_glb_primitives(mesh, opts.yup, k, origins[pi]);
         if packed.is_empty() {
             continue;
@@ -1234,6 +1399,9 @@ fn encode_scene(
         "bufferViews": bviews,
         "buffers": [{"byteLength": bin.len()}]
     });
+    if flattened > 0 {
+        root["asset"]["extras"]["forma_flattened_faces"] = serde_json::json!(flattened);
+    }
     if !gltf_materials.is_empty() {
         root["materials"] = serde_json::json!(gltf_materials);
     }

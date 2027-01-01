@@ -434,6 +434,9 @@ fn main() {
                     eprintln!("ERR: export failed: {e}");
                     process::exit(1);
                 }
+                if let Some(warning) = forma_core::export::flattened_warning_for(out) {
+                    eprintln!("{warning}");
+                }
             }
             if let Some(ref png) = render_path {
                 let res = if export_scene {

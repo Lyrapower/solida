@@ -534,6 +534,12 @@ fn solve_trs_between(
         }
     }
 
+    // One ppm of a long edge still hides a slight lean, and sharing a mesh would
+    // give one part the other's shape. Real copies differ only by rounding.
+    let rounding = proto.verts.iter().chain(&cand.verts).flat_map(|v| v.to_array())
+        .fold(0.0_f64, |m, x| m.max(x.abs())) * 1e-11;
+    tol_sq = tol_sq.min(rounding * rounding);
+
     // Fast path 1 & 2: pure translation (including identity)
     let dt = cand.verts[0] - proto.verts[0];
     let mut pure_trans = true;
