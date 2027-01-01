@@ -260,7 +260,8 @@ def hierarchy(doc,binary,kinds,stem):
     return nested,rejected
 
 
-def connected(raw, offset):
+def connected(raw, offset, lean=0):
+    top=.02+lean*.001
     charts=decode(*unpack(raw))
     assert len(charts)==2, 'chart count'
     triangles=[t for _,ts in charts for t in ts]
@@ -269,6 +270,8 @@ def connected(raw, offset):
     seam=clouds[0]&clouds[1]
     assert len(seam)==4 and len(pts)==20 and len(triangles)==36,'seam'
     assert all(abs(y-(offset+50)*.001-5e-12)<1e-15 for x,y,z in seam),'cut'
+    for depth,x in product((0,.005),(0,(.02+top)/2)):
+        assert min(math.dist(p,(x,(offset+50)*.001+5e-12,depth)) for p in seam)<=.1*PPM,'seam off the wall'
     assert not any(set(t)<=seam for t in triangles),'internal cap'
     edges=Counter((a,b) for t in triangles for a,b in zip(t,t[1:]+t[:1]))
     assert len(edges)==108 and all(a!=b and n==edges[b,a]==1 for (a,b),n in edges.items()),'pairing'
@@ -284,7 +287,7 @@ def connected(raw, offset):
         assert math.hypot(*normal)>0,'degenerate'
         terms.append(sum(x*y for x,y in zip(a,normal))/6)
     volume=math.fsum(terms)
-    assert abs(volume/1e-5-1)<=3*PPM,'volume'
+    assert abs(volume/(1e-5+lean*2.5e-7)-1)<=3*PPM,'volume'
     errors=[]
     world=[]
     for depth in (0,.005):
@@ -292,43 +295,67 @@ def connected(raw, offset):
             base=level*.001
             group=sorted((x,y,z) for x,y,z in pts if abs(z-depth)<5e-9 and abs(y-base)<1e-9)
             assert len(group)==4,'profile'
+            right=.02 if level==offset else top
             for p,ideal in zip(group,[(0,base,depth),(.01,base,depth),(.01,base+1e-11,depth),
-                                      (.02,base+1e-11,depth)],strict=True):
-                assert all(abs(x-y)<=s*PPM+4*math.ulp(y) for x,y,s in zip(p,ideal,(.02,.1,.005)))
+                                      (right,base+1e-11,depth)],strict=True):
+                assert all(abs(x-y)<=s*PPM+4*math.ulp(y) for x,y,s in zip(p,ideal,(top,.1,.005))),'corner'
                 world.append(math.dist(p,ideal))
             rise=group[2][1]-group[1][1]
             err=abs(rise-1e-11)
             assert err<=1e-17,('rise',rise)
             errors.append(dict(level_mm=level,depth_m=depth,rise_m=rise,absolute_m=err,relative=err/1e-11))
     box=[(min(v),max(v)) for v in zip(*pts)]
-    assert all(abs((b-a)/s-1)<=PPM for (a,b),s in zip(box,(.02,.10000000001,.005)))
+    assert all(abs((b-a)/s-1)<=PPM for (a,b),s in zip(box,(top,.10000000001,.005)))
     return dict(sha256=sha256(raw).hexdigest(),bounds_m=box,max_world_error_m=max(world),
                 vertices=len(pts),edges=len(edges)//2,faces=len(triangles),volume_m3=volume,rises=errors)
 
 
+def fix_bounds(d,b):
+    for m in d['meshes']:
+        a=d['accessors'][m['primitives'][0]['attributes']['POSITION']]
+        start=d['bufferViews'][a['bufferView']].get('byteOffset',0)+a.get('byteOffset',0)
+        vals=list(struct.iter_unpack('<fff',b[start:start+12*a['count']]))
+        for key,op in [('min',min),('max',max)]:
+            a[key]=list(map(op,zip(*vals)))
+
+
 def connected_trials(out,cmd):
     results=[]
-    for unit,offset,scene in product(('mm','m'),(1,-51,0),(False,True)):
+    for lean,unit,offset,scene in product((0,1),('mm','m'),(1,-51,0),(False,True)):
         def u(v):
             return format(v if unit=='mm' else v/1000,'.15g')
-        profile=[(0,0),(10,0),(10,1e-8),(20,1e-8),(20,100+1e-8),(10,100+1e-8),(10,100),(0,100)]
+        profile=[(0,0),(10,0),(10,1e-8),(20,1e-8),(20+lean,100+1e-8),(10,100+1e-8),(10,100),(0,100)]
         poly=','.join(f'({u(x)},{u(offset+y)})' for x,y in profile)
         source=f'units("{unit}")\np = extrude2d([{poly}],0,{u(5)})\n'
-        name=f"connected-{unit}-{offset}-{'scene' if scene else 'single'}"
+        name=f"{'slanted' if lean else 'connected'}-{unit}-{offset}-{'scene' if scene else 'single'}"
         dest=out/(name+'.glb')
         dest.with_suffix('.forma').write_text(source)
         args=cmd+['eval','--strict']+(['--scene'] if scene else [])+['--out',str(dest)]
         proc=subprocess.run(args,input=source,text=True,capture_output=True,timeout=30)
         assert proc.returncode==0,(name,proc.stderr)
         raw=dest.read_bytes()
-        result=connected(raw,offset)
+        result=connected(raw,offset,lean)
         rejected=[]
-        for mutation in ('crack','missing','scale','flip','collapse','stretch'):
+        for mutation in ('crack','missing','scale','flip','collapse','stretch')+('bend',)*lean:
             d,b=unpack(raw)
             n=[n for n in d['nodes'] if 'mesh' in n][1]
             if mutation=='crack': n['translation'][2]+=1e-14
             elif mutation=='missing': del n['mesh']
             elif mutation=='scale': n['scale'][0]*=1.01
+            elif mutation=='bend':
+                # Move the wall's seam corners in both charts. Still one closed surface.
+                b=bytearray(b)
+                moved=0
+                for n in (n for n in d['nodes'] if 'mesh' in n):
+                    a=d['accessors'][d['meshes'][n['mesh']]['primitives'][0]['attributes']['POSITION']]
+                    start=d['bufferViews'][a['bufferView']].get('byteOffset',0)+a.get('byteOffset',0)
+                    for i in range(a['count']):
+                        x,_,z=struct.unpack_from('<fff',b,start+12*i)
+                        if abs(z)==1 and x*n['scale'][0]+n.get('translation',[0])[0]>.015:
+                            struct.pack_into('<f',b,start+12*i,x*1.00002)
+                            moved+=1
+                assert moved
+                fix_bounds(d,b)
             else:
                 b=bytearray(b)
                 p=d['meshes'][n['mesh']]['primitives'][0]
@@ -347,10 +374,10 @@ def connected_trials(out,cmd):
                     for key,op in [('min',min),('max',max)]:
                         a[key]=list(map(op,zip(*vals)))
             bad=repack(d,b)
-            if name=='connected-mm-1-single':
+            if name=='connected-mm-1-single' or mutation=='bend' and name=='slanted-mm-1-single':
                 (out/(mutation+'.glb')).write_bytes(bad)
             try:
-                connected(bad,offset)
+                connected(bad,offset,lean)
             except AssertionError as e:
                 rejected.append([mutation,str(e)])
             else:
@@ -358,6 +385,34 @@ def connected_trials(out,cmd):
         results.append(dict(case=name,command=args,stdout=proc.stdout,rejected=rejected,**result))
     (out/'connected.json').write_text(json.dumps(results,indent=2,allow_nan=False))
     print('Connected profiles verified',len(results))
+
+
+def refused_trials(out,cmd):
+    """Slants the writer cannot keep must fail without a file, never flatten."""
+    low,high=1.00000001,101.00000001
+    steps=[(0,1),(10,1),(10,low),(20,low),(20,high),(10,high),(10,101),(0,101)]
+    # The wall leans by 1 nm over 100 mm, below float32 detail at this size.
+    taper=[(20.000001,y) if (x,y)==(20,high) else (x,y) for x,y in steps]
+    # No axis lines up with the steps, so no single cut can carry both.
+    turned=[((4*x-3*y)/5,(3*x+4*y)/5) for x,y in steps]
+    trials=[]
+    for shape,profile in [('taper',taper),('turned',turned)]:
+        poly=','.join(f'({x:.15g},{y:.15g})' for x,y in profile)
+        source=f'units("mm")\np = extrude2d([{poly}],0,5)\n'
+        (out/f'refused-{shape}.forma').write_text(source)
+        for suffix,flags in [('single.obj',[]),('single.glb',[]),('scene.glb',['--scene'])]:
+            dest=out/f'refused-{shape}-{suffix}'
+            args=cmd+['eval','--strict',*flags,'--out',str(dest)]
+            proc=subprocess.run(args,input=source,text=True,capture_output=True,timeout=30)
+            trials.append(dict(command=args,exit=proc.returncode,stdout=proc.stdout,stderr=proc.stderr,
+                               written=dest.exists()))
+            (out/'refused.json').write_text(json.dumps(trials,indent=2))
+            if dest.suffix=='.obj':
+                assert proc.returncode==0 and sum(s.startswith('v ') for s in dest.read_text().splitlines())==16
+            else:
+                assert proc.returncode!=0 and not dest.exists(),trials[-1]
+                assert 'incompatible scales on one connected surface' in proc.stderr,trials[-1]
+    print('Refused without a file',sum(t['exit']!=0 for t in trials))
 
 
 def run(out,cmd):
@@ -389,22 +444,7 @@ def run(out,cmd):
     if any('failure' in row for row in records):
         return True
     connected_trials(out,cmd)
-    # A slanted side cannot use the orthogonal clipping path.
-    source='units("mm")\np = extrude2d([(0,1),(10,1),(10,1.00000001),(20,1.00000001),(21,101.00000001),(10,101.00000001),(10,101),(0,101)],0,5)\n'
-    (out/'unsupported.forma').write_text(source)
-    trials=[]
-    for filename,flags in [('single.obj',[]),('single.glb',[]),('scene.glb',['--scene'])]:
-        dest=out/filename
-        args=cmd+['eval','--strict',*flags,'--out',str(dest)]
-        proc=subprocess.run(args,input=source,text=True,capture_output=True,timeout=30)
-        trials.append(dict(command=args,exit=proc.returncode,stdout=proc.stdout,stderr=proc.stderr,
-                           written=dest.exists()))
-        (out/'unsupported.json').write_text(json.dumps(trials,indent=2))
-        if dest.suffix=='.obj':
-            assert proc.returncode==0 and sum(s.startswith('v ') for s in dest.read_text().splitlines())==16
-        else:
-            assert proc.returncode!=0 and not dest.exists(),trials[-1]
-            assert 'incompatible scales on one connected surface' in proc.stderr,trials[-1]
+    refused_trials(out,cmd)
     return False
 
 

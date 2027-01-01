@@ -20,10 +20,10 @@ for(const [runtime,command,args] of [
   const matrix=spawnSync('python3',[join(here,'../glb_matrix.py'),folder,command,...args],
     {encoding:'utf8',timeout:90000});
   assert.equal(matrix.status,0,matrix.stdout+matrix.stderr);
-  for(const name of ['connected-mm-1-single','connected-m-1-scene','crack','missing','scale','collapse','stretch']){
+  for(const name of ['connected-mm-1-single','connected-m-1-scene','slanted-mm-1-single','slanted-m-1-scene','crack','missing','scale','collapse','stretch']){
     const file=runtime+'-'+name+'.glb';
     files.set('/'+file,join(folder,name+'.glb'));
-    connected.push({name:file,url:'/'+file,negative:!name.startsWith('connected-')});
+    connected.push({name:file,url:'/'+file,negative:!/^(connected|slanted)-/.test(name)});
   }
   for(const [mutation,feature] of [['blocked','bore'],['missing','foil']]){
     const file=runtime+'-'+mutation+'.glb';
